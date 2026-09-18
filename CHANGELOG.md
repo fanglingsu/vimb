@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `<gdk/gdkkeysyms.h>` when `GTK_DISABLE_SINGLE_INCLUDES` is defined (set in
   config.mk). `src/map.c` now includes `<gdk/gdk.h>`; the unused keysym includes
   in `src/normal.c` and `src/hints.c` were dropped. Thanks to username-generic, #840.
+* Fixed CTRL-Click and Middle-Click on links opening a new window instead
+  of a new tab. Links with `target="_blank"` now open in a new tab as
+  well, and all of these load into the current tab when
+  `prevent-newwindow` is set. #833.
 
 ## [4.0.0]
 ### Added

@@ -1626,17 +1626,16 @@ static void decide_navigation_action(Client *c, WebKitPolicyDecision *dec)
             vb_load_uri(c, &(Arg){TARGET_TAB, (char *)uri});
         }
     }
-    /* Spawn new instance if the new win flag is set on the mode, or the
-     * navigation was triggered by CTRL-LeftMouse or MiddleMouse. */
-    else if ((c->mode->flags & FLAG_NEW_WIN)
-        || (webkit_navigation_action_get_navigation_type(a) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
-            && (button == 2 || (button == 1 && mod & GDK_CONTROL_MASK)))) {
-
-        /* Remove the FLAG_NEW_WIN after the first use. */
-        c->mode->flags &= ~FLAG_NEW_WIN;
-
+    /* Open in a new tab, or the current tab with prevent-newwindow set, when
+     * the navigation was triggered by CTRL-LeftMouse or MiddleMouse. */
+    else if (webkit_navigation_action_get_navigation_type(a) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
+            && (button == 2 || (button == 1 && mod & GDK_CONTROL_MASK))) {
         webkit_policy_decision_ignore(dec);
-        spawn_new_instance(uri);
+        if (c->config.prevent_newwindow) {
+            vb_load_uri(c, &(Arg){TARGET_CURRENT, (char *)uri});
+        } else {
+            vb_load_uri(c, &(Arg){TARGET_TAB, (char *)uri});
+        }
     } else {
 #ifdef FEATURE_QUEUE
         /* Push link target to queue on Shift-LeftMouse. */
@@ -1672,16 +1671,16 @@ static void decide_new_window_action(Client *c, WebKitPolicyDecision *dec)
         case WEBKIT_NAVIGATION_TYPE_RELOAD:         /* fallthrough */
         case WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED:
             /* This is triggered on link click for links with target="_blank".
-             * Maybe it should be configurable if the page is opened as tab or
-             * a new instance. Ignore opening new window if this was started
-             * without user gesture. */
+             * Open the page in a new tab, or the current tab when
+             * prevent-newwindow is set. Ignore the new window action if this
+             * was started without user gesture. */
             if (webkit_navigation_action_is_user_gesture(a)) {
                 req = webkit_navigation_action_get_request(a);
                 if (c->config.prevent_newwindow) {
                     /* Load the uri into the browser instance. */
                     vb_load_uri(c, &(Arg){TARGET_CURRENT, (char*)webkit_uri_request_get_uri(req)});
                 } else {
-                    spawn_new_instance(webkit_uri_request_get_uri(req));
+                    vb_load_uri(c, &(Arg){TARGET_TAB, (char*)webkit_uri_request_get_uri(req)});
                 }
             }
             break;
