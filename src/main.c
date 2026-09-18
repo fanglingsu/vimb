@@ -120,7 +120,9 @@ static void update_title(Client *c);
 static void update_urlbar(Client *c);
 static void set_statusbar_style(Client *c, StatusType type);
 static void set_title(Client *c, const char *title);
+#ifdef FEATURE_NO_TABS
 static void spawn_new_instance(const char *uri);
+#endif
 #ifdef FREE_ON_QUIT
 static void vimb_cleanup(void);
 #endif
@@ -417,9 +419,8 @@ void vb_input_update_style(Client *c)
  * file paths.
  *
  * If arg.i = TARGET_CURRENT, the url is opened into the current webview.
- * TARGET_RELATED causes the generation of a new window within the current
- * instance of vimb with a own, but related webview. And TARGET_NEW spawns a
- * new instance of vimb with the given uri.
+ * TARGET_TAB opens the url in a new tab and TARGET_TAB_BG in a background
+ * tab; without tab support both spawn a new browser instance instead.
  */
 gboolean vb_load_uri(Client *c, const Arg *arg)
 {
@@ -456,8 +457,6 @@ gboolean vb_load_uri(Client *c, const Arg *arg)
         /* Load the uri into the browser instance. */
         webkit_web_view_load_uri(c->webview, uri);
         set_title(c, uri);
-    } else if (arg->i == TARGET_NEW) {
-        spawn_new_instance(uri);
     } else if (arg->i == TARGET_TAB) {
 #ifdef FEATURE_NO_TABS
         /* With no-tabs feature, spawn a new browser instance instead */
@@ -482,11 +481,6 @@ gboolean vb_load_uri(Client *c, const Arg *arg)
             set_title(newclient, uri);
         }
 #endif
-    } else { /* TARGET_RELATED */
-        Client *newclient = vb_tab_new(c, NULL, TRUE);
-        /* Load the uri into the new client. */
-        webkit_web_view_load_uri(newclient->webview, uri);
-        set_title(c, uri);
     }
     g_free(uri);
 
@@ -1199,6 +1193,7 @@ static void set_title(Client *c, const char *title)
     g_setenv("VIMB_TITLE", title ? title : "", TRUE);
 }
 
+#ifdef FEATURE_NO_TABS
 /**
  * Spawns a new browser instance for given uri.
  *
@@ -1260,6 +1255,7 @@ static void spawn_new_instance(const char *uri)
     /* free commandline */
     g_free(cmd);
 }
+#endif
 
 /**
  * Callback for the network session download-started signal (WebKitGTK 6.0).

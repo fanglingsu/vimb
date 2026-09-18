@@ -93,14 +93,15 @@ void hints_clear(Client *c)
 {
     if (c->mode->flags & FLAG_HINTING) {
         c->mode->flags &= ~FLAG_HINTING;
-        /* Note: We intentionally do NOT clear FLAG_NEW_TAB here.
-         * The flag will be cleared by decide_navigation_action after it opens
-         * the new tab. If we clear it here, there's a race condition: the
-         * JavaScript navigation (from setTimeout(0)) may trigger during the
-         * synchronous hints.clear() call below, and if FLAG_NEW_TAB was
-         * already cleared, the link opens in the current tab instead of a
-         * new tab. The flag will naturally be consumed when the navigation
-         * happens, or will be harmless if no navigation occurs. */
+        /* Note: We intentionally do NOT clear the open_in_new_tab state here.
+         * It is consumed by decide_navigation_action after it opens the
+         * new tab (or kept across fires in g-mode). If we clear it here,
+         * there's a race condition: the JavaScript navigation (from
+         * setTimeout(0)) may trigger during the synchronous hints.clear()
+         * call below, and if open_in_new_tab was already cleared, the link
+         * opens in the current tab instead of a new tab. The state will
+         * naturally be consumed when the navigation happens, or will be
+         * harmless if no navigation occurs. */
         /* If this was a g-mode (extended) hinting session, the
          * open_in_new_tab / open_in_background flags were kept set across
          * multiple fires so every hinted element opens in a background tab.
