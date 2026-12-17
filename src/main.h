@@ -73,7 +73,7 @@
 #define FILE_CLOSED  "closed"
 #define FILE_COOKIES "cookies"
 
-enum { TARGET_CURRENT, TARGET_RELATED, TARGET_NEW, TARGET_TAB, TARGET_TAB_BG };
+enum { TARGET_CURRENT, TARGET_TAB, TARGET_TAB_BG };
 
 typedef enum {
     RESULT_COMPLETE, RESULT_MORE, RESULT_ERROR
@@ -226,9 +226,7 @@ struct Mode {
 #define FLAG_HINTING        0x0002  /* marks active hinting submode */
 #define FLAG_COMPLETION     0x0004  /* marks active completion submode */
 #define FLAG_PASSTHROUGH    0x0008  /* don't handle any other keybind than <esc> */
-#define FLAG_NEW_WIN        0x0010  /* enforce opening of pages into new window */
 #define FLAG_IGNORE_FOCUS   0x0020  /* do not listen for focus change messages */
-#define FLAG_NEW_TAB        0x0040  /* enforce opening of pages into new tab */
     unsigned int         flags;
 };
 

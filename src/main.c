@@ -120,7 +120,9 @@ static void update_title(Client *c);
 static void update_urlbar(Client *c);
 static void set_statusbar_style(Client *c, StatusType type);
 static void set_title(Client *c, const char *title);
+#ifdef FEATURE_NO_TABS
 static void spawn_new_instance(const char *uri);
+#endif
 #ifdef FREE_ON_QUIT
 static void vimb_cleanup(void);
 #endif
@@ -417,9 +419,8 @@ void vb_input_update_style(Client *c)
  * file paths.
  *
  * If arg.i = TARGET_CURRENT, the url is opened into the current webview.
- * TARGET_RELATED causes the generation of a new window within the current
- * instance of vimb with a own, but related webview. And TARGET_NEW spawns a
- * new instance of vimb with the given uri.
+ * TARGET_TAB opens the url in a new tab and TARGET_TAB_BG in a background
+ * tab; without tab support both spawn a new browser instance instead.
  */
 gboolean vb_load_uri(Client *c, const Arg *arg)
 {
@@ -456,8 +457,6 @@ gboolean vb_load_uri(Client *c, const Arg *arg)
         /* Load the uri into the browser instance. */
         webkit_web_view_load_uri(c->webview, uri);
         set_title(c, uri);
-    } else if (arg->i == TARGET_NEW) {
-        spawn_new_instance(uri);
     } else if (arg->i == TARGET_TAB) {
 #ifdef FEATURE_NO_TABS
         /* With no-tabs feature, spawn a new browser instance instead */
@@ -482,11 +481,6 @@ gboolean vb_load_uri(Client *c, const Arg *arg)
             set_title(newclient, uri);
         }
 #endif
-    } else { /* TARGET_RELATED */
-        Client *newclient = vb_tab_new(c, NULL, TRUE);
-        /* Load the uri into the new client. */
-        webkit_web_view_load_uri(newclient->webview, uri);
-        set_title(c, uri);
     }
     g_free(uri);
 
@@ -1199,6 +1193,7 @@ static void set_title(Client *c, const char *title)
     g_setenv("VIMB_TITLE", title ? title : "", TRUE);
 }
 
+#ifdef FEATURE_NO_TABS
 /**
  * Spawns a new browser instance for given uri.
  *
@@ -1260,6 +1255,7 @@ static void spawn_new_instance(const char *uri)
     /* free commandline */
     g_free(cmd);
 }
+#endif
 
 /**
  * Callback for the network session download-started signal (WebKitGTK 6.0).
@@ -1626,17 +1622,16 @@ static void decide_navigation_action(Client *c, WebKitPolicyDecision *dec)
             vb_load_uri(c, &(Arg){TARGET_TAB, (char *)uri});
         }
     }
-    /* Spawn new instance if the new win flag is set on the mode, or the
-     * navigation was triggered by CTRL-LeftMouse or MiddleMouse. */
-    else if ((c->mode->flags & FLAG_NEW_WIN)
-        || (webkit_navigation_action_get_navigation_type(a) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
-            && (button == 2 || (button == 1 && mod & GDK_CONTROL_MASK)))) {
-
-        /* Remove the FLAG_NEW_WIN after the first use. */
-        c->mode->flags &= ~FLAG_NEW_WIN;
-
+    /* Open in a new tab, or the current tab with prevent-newwindow set, when
+     * the navigation was triggered by CTRL-LeftMouse or MiddleMouse. */
+    else if (webkit_navigation_action_get_navigation_type(a) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
+            && (button == 2 || (button == 1 && mod & GDK_CONTROL_MASK))) {
         webkit_policy_decision_ignore(dec);
-        spawn_new_instance(uri);
+        if (c->config.prevent_newwindow) {
+            vb_load_uri(c, &(Arg){TARGET_CURRENT, (char *)uri});
+        } else {
+            vb_load_uri(c, &(Arg){TARGET_TAB, (char *)uri});
+        }
     } else {
 #ifdef FEATURE_QUEUE
         /* Push link target to queue on Shift-LeftMouse. */
@@ -1672,16 +1667,16 @@ static void decide_new_window_action(Client *c, WebKitPolicyDecision *dec)
         case WEBKIT_NAVIGATION_TYPE_RELOAD:         /* fallthrough */
         case WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED:
             /* This is triggered on link click for links with target="_blank".
-             * Maybe it should be configurable if the page is opened as tab or
-             * a new instance. Ignore opening new window if this was started
-             * without user gesture. */
+             * Open the page in a new tab, or the current tab when
+             * prevent-newwindow is set. Ignore the new window action if this
+             * was started without user gesture. */
             if (webkit_navigation_action_is_user_gesture(a)) {
                 req = webkit_navigation_action_get_request(a);
                 if (c->config.prevent_newwindow) {
                     /* Load the uri into the browser instance. */
                     vb_load_uri(c, &(Arg){TARGET_CURRENT, (char*)webkit_uri_request_get_uri(req)});
                 } else {
-                    spawn_new_instance(webkit_uri_request_get_uri(req));
+                    vb_load_uri(c, &(Arg){TARGET_TAB, (char*)webkit_uri_request_get_uri(req)});
                 }
             }
             break;
