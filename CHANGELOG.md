@@ -8,10 +8,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## [Unreleased]
 
 ### Added
+* Normal mode `{count}gt` switches to the tab with the given number, counted
+  from 1
 * Add setting `show-tabs` to control the tab bar visibility: `always` (default),
   `auto` (only if more than one tab is open) or `never`
 
 ## Changed
+* Removed ex command `:tabprevious`, use `:tabprev`
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
 ### Fixed
