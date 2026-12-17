@@ -301,6 +301,7 @@ struct Vimb {
     struct {
         guint   history_max;
         guint   closed_max;
+        char    *show_tabs;     /* show-tabs mode: always, auto, never */
     } config;
     GtkCssProvider *style_provider;
     gboolean    no_maximize;
@@ -349,5 +350,6 @@ void vb_tab_prev(void);
 void vb_tab_goto(int n);
 Client *vb_get_current_client(void);
 int vb_get_tab_count(void);
+void vb_tabbar_update(void);
 
 #endif /* end of include guard: _MAIN_H */

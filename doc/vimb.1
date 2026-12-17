@@ -121,7 +121,8 @@ Quit the browser if there are no running downloads.
 Vimb supports tabbed browsing within a single window.
 .TP
 .B gt
-Go to the next tab.
+.BI [ N ]gt
+Go to the next or \fIN\fPth tab.
 .TP
 .B gT
 Go to the previous tab.
@@ -562,7 +563,7 @@ If this is the last tab, the browser window is closed.
 .B :tabn[ext]
 Switch to the next tab.
 .TP
-.B :tabp[rev], :tabp[revious]
+.B :tabp[rev]
 Switch to the previous tab.
 .TP
 .B :tabfirst
@@ -1495,6 +1496,11 @@ wheel.
 .TP
 .B serif-font (string)
 The font family used as the default for content using serif font.
+.TP
+.B show-tabs (string)
+Controls the visibility of the tab bar {`always', `never', `auto' (show the tab
+bar only if more than one tab is open)}.
+Defaults to always.
 .TP
 .B show-titlebar (bool)
 Determines whether the titlebar is shown (on systems that provide window

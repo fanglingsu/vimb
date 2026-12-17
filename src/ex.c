@@ -228,7 +228,6 @@ static ExInfo commands[] = {
     {"tabclose",         EX_TABCLOSE,    ex_tabcmd,     EX_FLAG_NONE},
     {"tabnext",          EX_TABNEXT,     ex_tabcmd,     EX_FLAG_NONE},
     {"tabprev",          EX_TABPREV,     ex_tabcmd,     EX_FLAG_NONE},
-    {"tabprevious",      EX_TABPREV,     ex_tabcmd,     EX_FLAG_NONE},
     {"tabfirst",         EX_TABFIRST,    ex_tabcmd,     EX_FLAG_NONE},
     {"tablast",          EX_TABLAST,     ex_tabcmd,     EX_FLAG_NONE},
 };

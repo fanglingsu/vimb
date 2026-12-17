@@ -502,8 +502,12 @@ static VbResult normal_g_cmd(Client *c, const NormalCmdInfo *info)
             return RESULT_COMPLETE;
 
         case 't':
-            /* gt - go to next tab */
-            vb_tab_next();
+            /* gt - go to next tab, {count}gt - go to tab number count (from 1) */
+            if (info->count > 0) {
+                vb_tab_goto(info->count - 1);
+            } else {
+                vb_tab_next();
+            }
             return RESULT_COMPLETE;
 
         case 'T':

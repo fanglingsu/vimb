@@ -537,7 +537,9 @@ static gboolean do_timeout(Client *c)
     /* consume any unprocessed events */
     process_events();
 
-    return TRUE;
+    /* One-shot: returning TRUE would keep an untracked timer alive that fires
+     * on the client after it was freed. */
+    return FALSE;
 }
 
 static void free_map(Map *map)
