@@ -1084,6 +1084,29 @@ static gboolean on_input_key_pressed(GtkEventControllerKey *controller, guint ke
                 return TRUE;
             }
         }
+        /* After <C-R> the next key names the register to insert. The text
+         * view would insert that key as text before the window level key
+         * controller sees it, so feed it to the ex mode here. FLAG_NOMAP is
+         * set in command mode while waiting for a register name or after
+         * <C-V>. */
+        else if (c->mode->flags & FLAG_NOMAP) {
+            guint32 uc = gdk_keyval_to_unicode(keyval);
+            if (uc >= 0x20 && uc < 0x80 && !(state & GDK_CONTROL_MASK)) {
+                guchar ch = (guchar)uc;
+                gboolean handled;
+
+                /* <C-V> also sets FLAG_NOMAP, but there the key must reach
+                 * the text view to be inserted literally. The key handler
+                 * signals this by clearing processed_key. */
+                c->state.typed         = TRUE;
+                c->state.processed_key = TRUE;
+                map_handle_keys(c, &ch, 1, TRUE);
+                handled = c->state.processed_key;
+                c->state.typed = FALSE;
+
+                return handled;
+            }
+        }
         /* In hint mode, intercept hint-key characters to prevent them from
          * being inserted into the buffer. This allows hint filtering by
          * number to work correctly. */

@@ -263,6 +263,9 @@ void ex_enter(Client *c)
  */
 void ex_leave(Client *c)
 {
+    /* drop a pending <C-R> register read if the mode is left in between */
+    info.reg   = 0;
+    info.phase = PHASE_START;
     completion_clean(c);
     hints_clear(c);
     if (c->config.incsearch) {
