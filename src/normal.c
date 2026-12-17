@@ -18,7 +18,6 @@
  */
 
 #include <ctype.h>
-#include <gdk/gdk.h>
 #include <string.h>
 
 #include "ascii.h"
