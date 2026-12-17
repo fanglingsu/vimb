@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   box timeouts were removing their own already-destroyed source ids when the
   timeout fired mid-drag. The source id is now cleared before the timeout
   callback re-enters the handler. #823.
+* Fixed build failure with gtk >= 4.24 which rejects the direct include of
+  `<gdk/gdkkeysyms.h>` when `GTK_DISABLE_SINGLE_INCLUDES` is defined (set in
+  config.mk). `src/map.c` now includes `<gdk/gdk.h>`; the unused keysym includes
+  in `src/normal.c` and `src/hints.c` were dropped. Thanks to username-generic, #840.
 
 ## [4.0.0]
 ### Added

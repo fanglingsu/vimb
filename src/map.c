@@ -17,7 +17,9 @@
  * along with this program. If not, see http://www.gnu.org/licenses/.
  */
 
-/* GTK4: gdkkeysyms-compat.h removed - all keys use GDK_KEY_ prefix now */
+/* the key codes and the Gdk key api are only available through <gdk/gdk.h> -
+ * including single headers directly is rejected since gtk 4.24 with
+ * GTK_DISABLE_SINGLE_INCLUDES (set in config.mk) */
 #include <gdk/gdk.h>
 #include <string.h>
 
