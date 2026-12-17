@@ -1294,8 +1294,8 @@ This setting decides how to enable and disable hardware acceleration.
 .RS
 .TP
 .B ondemand
-enables the hardware acceleration when the web contents request it, disabling
-it again when no longer needed.
+same as \fBalways\fP, as WebKitGTK 6.0 no longer supports on\-demand
+acceleration.
 .TP
 .B always
 enforce hardware acceleration to be enabled.
@@ -1304,6 +1304,13 @@ enforce hardware acceleration to be enabled.
 disables it completely.
 Note that disabling hardware acceleration might cause some websites to not
 render correctly or consume more CPU.
+This setting only affects WebKit's page rendering, not the GTK renderer that
+draws the window. On systems without working OpenGL/Vulkan (no GPU, Xvfb, VM
+without 3D) the window may stay blank or black; see
+.B GDK_DISABLE
+and
+.B WEBKIT_DISABLE_DMABUF_RENDERER
+in the ENVIRONMENT section.
 .RE
 .PD
 .TP
@@ -1672,6 +1679,16 @@ This file will not be touched if option \-\-incognito is set.
 If either environment variable is non-empty, the specified host and
 optional port is used to tunnel requests. For example:
 HTTP_PROXY=localhost:8118.
+.TP
+.B GDK_DISABLE, GSK_RENDERER, WEBKIT_DISABLE_DMABUF_RENDERER, WEBKIT_DISABLE_COMPOSITING_MODE
+Not read by vimb, but by GTK and WebKitGTK. They must be set before vimb is
+started and can work around a blank or black window on hardware without
+working OpenGL/Vulkan support (e.g. the message
+"Failed to create GBM buffer" on the terminal). Try, in this order:
+GSK_RENDERER=cairo, WEBKIT_DISABLE_DMABUF_RENDERER=1,
+WEBKIT_DISABLE_COMPOSITING_MODE=1 and, under X11,
+GDK_DISABLE=gl,egl,glx,vulkan. For example:
+GDK_DISABLE=gl,egl,glx,vulkan vimb.
 .
 .
 .SH "REPORTING BUGS"

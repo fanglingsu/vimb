@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `auto` (only if more than one tab is open) or `never`
 
 ## Changed
+* Document in the manpage that a blank window on systems without working
+  OpenGL/Vulkan is not fixed by `hardware-acceleration-policy=never` and can be
+  worked around with `GDK_DISABLE=gl,egl,glx,vulkan`, `GSK_RENDERER=cairo` or
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` (#839). `ondemand` is documented as an
+  alias of `always`
 * Removed ex command `:tabprevious`, use `:tabprev`
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
