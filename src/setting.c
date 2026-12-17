@@ -58,6 +58,7 @@ static int default_zoom(Client *c, const char *name, DataType type, void *value,
 static int download_path(Client *c, const char *name, DataType type, void *value, void *data);
 static int fullscreen(Client *c, const char *name, DataType type, void *value, void *data);
 static int geolocation(Client *c, const char *name, DataType type, void *value, void *data);
+static int show_tabs(Client *c, const char *name, DataType type, void *value, void *data);
 static int gui_style(Client *c, const char *name, DataType type, void *value, void *data);
 static int hardware_acceleration_policy(Client *c, const char *name, DataType type, void *value, void *data);
 static int input_autohide(Client *c, const char *name, DataType type, void *value, void *data);
@@ -180,6 +181,8 @@ void setting_init(Client *c)
     setting_add(c, "timeoutlen", TYPE_INTEGER, &i, internal, 0, &c->map.timeoutlen);
     setting_add(c, "input-autohide", TYPE_BOOLEAN, &on, input_autohide, 0, &c->config.input_autohide);
     setting_add(c, "fullscreen", TYPE_BOOLEAN, &off, fullscreen, 0, NULL);
+    /* The tab bar is shared by all tabs, so a new tab inherits the current mode. */
+    setting_add(c, "show-tabs", TYPE_CHAR, vb.config.show_tabs ? vb.config.show_tabs : SETTING_SHOW_TABS, show_tabs, 0, NULL);
     setting_add(c, "show-titlebar", TYPE_BOOLEAN, &on, window_decorate, 0, NULL);
     i = 100;
     setting_add(c, "default-zoom", TYPE_INTEGER, &i, default_zoom, 0, NULL);
@@ -587,6 +590,34 @@ static int fullscreen(Client *c, const char *name, DataType type, void *value, v
     } else {
         gtk_window_unfullscreen(GTK_WINDOW(c->window));
     }
+
+    return CMD_SUCCESS;
+}
+
+static int show_tabs(Client *c, const char *name, DataType type, void *value, void *data)
+{
+    char *mode = (char *)value;
+
+    if (strcmp("always", mode) != 0 && strcmp("auto", mode) != 0 && strcmp("never", mode) != 0) {
+        vb_echo(c, MSG_ERROR, FALSE, "%s must be in [always, auto, never]", name);
+        return CMD_ERROR | CMD_KEEPINPUT;
+    }
+    /* The tab bar is shared by all tabs: keep the mode global and let all
+     * tabs report the same value. */
+    if (g_strcmp0(vb.config.show_tabs, mode) != 0) {
+        char *copy = g_strdup(mode);
+
+        g_free(vb.config.show_tabs);
+        vb.config.show_tabs = copy;
+    }
+    for (Client *o = vb.clients; o; o = o->next) {
+        Setting *s = o != c && o->config.settings ? g_hash_table_lookup(o->config.settings, name) : NULL;
+
+        if (s) {
+            OVERWRITE_STRING(s->value.s, mode);
+        }
+    }
+    vb_tabbar_update();
 
     return CMD_SUCCESS;
 }

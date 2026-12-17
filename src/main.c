@@ -2576,6 +2576,8 @@ Client *vb_tab_new(Client *related, const char *uri, gboolean active)
         gtk_widget_grab_focus(GTK_WIDGET(related->input));
     }
 
+    vb_tabbar_update();
+
     return c;
 }
 
@@ -2650,6 +2652,8 @@ void vb_tab_close(Client *c)
     /* If no more tabs, quit */
     if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(vb.notebook)) == 0) {
         gtk_window_destroy(GTK_WINDOW(vb.main_window));
+    } else {
+        vb_tabbar_update();
     }
 }
 
@@ -2741,6 +2745,25 @@ int vb_get_tab_count(void)
 {
     if (!vb.notebook) return 0;
     return gtk_notebook_get_n_pages(GTK_NOTEBOOK(vb.notebook));
+}
+
+/**
+ * Show or hide the tab bar according to the global show-tabs mode (always,
+ * auto, never). In auto mode the tab bar is only visible with more than one
+ * tab. To be called after the mode changed or tabs were added or removed.
+ */
+void vb_tabbar_update(void)
+{
+#ifndef FEATURE_NO_TABS
+    const char *mode = vb.config.show_tabs;
+    gboolean show;
+
+    if (!vb.notebook || !mode) return;
+
+    show = g_str_equal(mode, "always")
+        || (g_str_equal(mode, "auto") && vb_get_tab_count() > 1);
+    gtk_notebook_set_show_tabs(GTK_NOTEBOOK(vb.notebook), show);
+#endif
 }
 
 /**
