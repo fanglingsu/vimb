@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
 ### Fixed
+* Fixed `<C-R>{reg}` in command mode inserting the register name as text instead
+  of the register content (#838)
 * Fixed crash (use-after-free) after closing a tab: the key map timeout timer
   was never stopped and kept firing on the freed client
 * Fixed use-after-free / crash when closing the focused tab with `:tabclose`.
