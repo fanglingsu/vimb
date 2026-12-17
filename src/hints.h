@@ -30,6 +30,7 @@ void hints_increment_uri(Client *c, int count);
 gboolean hints_parse_prompt(const char *prompt, char *mode, gboolean *is_gmode);
 gboolean hints_is_gmode(void);
 void hints_clear(Client *c);
+void hints_cleanup(Client *c);
 void hints_focus_next(Client *c, const gboolean back);
 
 #endif /* end of include guard: _HINTS_H */
