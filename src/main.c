@@ -114,6 +114,8 @@ static gboolean on_webview_leave_fullscreen(WebKitWebView *webview, Client *c);
 static gboolean on_window_delete_event(GtkWidget *window, Client *c);
 static void on_window_destroy(GtkWidget *window, Client *c);
 static gboolean quit(Client *c);
+static gboolean quit_force(Client *c);
+static void tab_close(Client *c, gboolean force);
 static void read_from_stdin(Client *c);
 static void register_cleanup(Client *c);
 static void update_title(Client *c);
@@ -572,7 +574,7 @@ gboolean vb_quit(Client *c, gboolean force)
 
     /* Don't run the quit synchronously, because this could lead to access of
      * no more existing widget where some command response is written. */
-    g_idle_add((GSourceFunc)quit, c);
+    g_idle_add((GSourceFunc)(force ? quit_force : quit), c);
 
     return TRUE;
 }
@@ -603,7 +605,7 @@ gboolean vb_quit_all(gboolean force)
 
     /* Schedule quit for each client */
     for (GSList *l = clients_to_quit; l; l = l->next) {
-        g_idle_add((GSourceFunc)quit, l->data);
+        g_idle_add((GSourceFunc)(force ? quit_force : quit), l->data);
     }
 
     g_slist_free(clients_to_quit);
@@ -2043,9 +2045,20 @@ static gboolean quit(Client *c)
     }
 
     /* Close the tab */
-    vb_tab_close(c);
+    tab_close(c, FALSE);
 
     /* Remove this from the list of event sources. */
+    return FALSE;
+}
+
+/**
+ * Callback to quit given client as idle event source, even if there are
+ * running downloads.
+ */
+static gboolean quit_force(Client *c)
+{
+    tab_close(c, TRUE);
+
     return FALSE;
 }
 
@@ -2605,46 +2618,12 @@ Client *vb_tab_new(Client *related, const char *uri, gboolean active)
 }
 
 /**
- * Close the current tab.
+ * Free a client that was detached from the notebook by vb_tab_close(). This
+ * runs as idle source, so no stack frame that was still working with the
+ * client (key mapping, ex command execution) can touch freed memory.
  */
-void vb_tab_close(Client *c)
+static gboolean tab_free(Client *c)
 {
-    int page_num;
-    Client *p;
-
-    if (!c || !c->tab_box) {
-        return;
-    }
-
-    /* Check for running downloads */
-    if (c->state.downloads) {
-        vb_echo_force(c, MSG_ERROR, TRUE,
-            "Can't close tab: there are running downloads. Use :q! to force");
-        return;
-    }
-
-    /* Write last URL to closed file */
-    if (c->state.uri && vb.config.closed_max && vb.files[FILES_CLOSED]) {
-        util_file_prepend_line(vb.files[FILES_CLOSED], c->state.uri, vb.config.closed_max);
-    }
-
-    /* Find page number */
-    page_num = gtk_notebook_page_num(GTK_NOTEBOOK(vb.notebook), c->tab_box);
-
-    /* Remove from notebook */
-    if (page_num >= 0) {
-        gtk_notebook_remove_page(GTK_NOTEBOOK(vb.notebook), page_num);
-    }
-
-    /* Remove from client list */
-    for (p = vb.clients; p && p->next != c; p = p->next);
-    if (p) {
-        p->next = c->next;
-    } else {
-        vb.clients = c->next;
-    }
-
-    /* Clean up client resources */
     if (c->state.search.last_query) {
         g_free(c->state.search.last_query);
     }
@@ -2670,7 +2649,73 @@ void vb_tab_close(Client *c)
 #endif
     handler_free(c->handler);
     shortcut_free(c->config.shortcuts);
+
+    /* Drop the reference taken in vb_tab_close(), this destroys the widgets
+     * (webview, statusbar) of the tab. */
+    g_object_unref(c->tab_box);
     g_slice_free(Client, c);
+
+    return G_SOURCE_REMOVE;
+}
+
+/**
+ * Close the given tab.
+ *
+ * The client is only detached here and freed later from the main loop,
+ * because the close is usually triggered from code running on the client
+ * itself, like <C-w> mapped to ':tabclose<CR>'. That code keeps using the
+ * client (and its statusbar widgets) after this function returned.
+ *
+ * Running downloads prevent the close unless force is set.
+ */
+static void tab_close(Client *c, gboolean force)
+{
+    int page_num;
+    Client **link;
+
+    if (!c) {
+        return;
+    }
+
+    /* Ignore clients that are already closed or freed. The list is searched
+     * before c is dereferenced, as c may already be freed. */
+    for (link = &vb.clients; *link && *link != c; link = &(*link)->next);
+    if (!*link || !c->tab_box) {
+        return;
+    }
+
+    /* Check for running downloads */
+    if (!force && c->state.downloads) {
+        vb_echo_force(c, MSG_ERROR, TRUE,
+            "Can't close tab: there are running downloads. Use :q! to force");
+        return;
+    }
+
+    /* Write last URL to closed file */
+    if (c->state.uri && vb.config.closed_max && vb.files[FILES_CLOSED]) {
+        util_file_prepend_line(vb.files[FILES_CLOSED], c->state.uri, vb.config.closed_max);
+    }
+
+    /* Keep the widgets of the tab alive until the client is freed. */
+    g_object_ref(c->tab_box);
+    hints_cleanup(c);
+
+    /* The signal handlers must not run on the client after it is closed. */
+    g_signal_handlers_disconnect_by_data(c->webview, c);
+    g_signal_handlers_disconnect_by_data(c->finder, c);
+    g_signal_handlers_disconnect_by_func(vb.input_buffer,
+            G_CALLBACK(on_textbuffer_changed), c);
+
+    /* Remove from notebook */
+    page_num = gtk_notebook_page_num(GTK_NOTEBOOK(vb.notebook), c->tab_box);
+    if (page_num >= 0) {
+        gtk_notebook_remove_page(GTK_NOTEBOOK(vb.notebook), page_num);
+    }
+
+    /* Remove from client list, link still points to the slot holding c. */
+    *link = c->next;
+
+    g_idle_add((GSourceFunc)tab_free, c);
 
     /* If no more tabs, quit */
     if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(vb.notebook)) == 0) {
@@ -2678,6 +2723,14 @@ void vb_tab_close(Client *c)
     } else {
         vb_tabbar_update();
     }
+}
+
+/**
+ * Close the given tab, refuse if there are running downloads.
+ */
+void vb_tab_close(Client *c)
+{
+    tab_close(c, FALSE);
 }
 
 /**

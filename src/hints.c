@@ -39,6 +39,7 @@ static struct {
     gboolean       allow_open_win;
     gboolean       allow_javascript;
     guint          timeout_id;
+    Client         *timeout_client; /* client the pending timeout fires on */
 } hints;
 
 extern struct Vimb vb;
@@ -129,6 +130,19 @@ void hints_clear(Client *c)
         if (!hints.allow_javascript) {
             g_object_set(G_OBJECT(setting), "enable-javascript", hints.allow_javascript, NULL);
         }
+    }
+}
+
+/**
+ * Cancel a pending hint timeout that would fire on the given client. Must be
+ * called before the client is freed.
+ */
+void hints_cleanup(Client *c)
+{
+    if (hints.timeout_id && hints.timeout_client == c) {
+        g_source_remove(hints.timeout_id);
+        hints.timeout_id = 0;
+        hints.timeout_client = NULL;
     }
 }
 
@@ -499,6 +513,7 @@ static void fire_timeout(Client *c, gboolean on)
         millis = GET_INT(c, "hint-timeout");
         if (millis) {
             hints.timeout_id = g_timeout_add(millis, (GSourceFunc)fire_cb, c);
+            hints.timeout_client = c;
         }
     }
 }
@@ -510,5 +525,6 @@ static gboolean fire_cb(gpointer data)
     /* remove timeout id for the timeout that is removed by return value of
      * false automatic */
     hints.timeout_id = 0;
+    hints.timeout_client = NULL;
     return FALSE;
 }

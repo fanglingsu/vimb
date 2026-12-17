@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
 ### Fixed
+* Fixed crash (use-after-free) when closing a tab with a mapping like
+  `nmap <C-w> :tabclose<CR>`: the client was freed while the key mapping was
+  still processing it. Closed clients are now freed from the main loop (#841)
+* Fixed crash when a pending `hint-timeout` fired on a tab that was closed
+  in the meantime
+* Fixed `:q!` and `:quita!` not closing tabs with running downloads
 * Fixed `<C-R>{reg}` in command mode inserting the register name as text instead
   of the register content (#838)
 * Fixed crash (use-after-free) after closing a tab: the key map timeout timer
