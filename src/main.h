@@ -178,6 +178,7 @@ struct State {
     guint64             marks[MARK_SIZE];   /* holds marks set to page with 'm{markchar}' */
     guint               input_timer;
     GObject             *view_source;       /* pending view-source request, its "client" data is cleared on tab close */
+    guint               sync_waits;         /* number of nested main loop waits running on this client */
     MessageType         input_type;
     StatusType          status_type;
     guint64             scroll_max;         /* Maxmimum scrollable height of the document. */

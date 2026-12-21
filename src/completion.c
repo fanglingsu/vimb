@@ -243,8 +243,8 @@ gboolean completion_create(Client *c, GListStore *store,
 
     /* this prevents the first item to be placed out of view if the completion
      * is shown */
-    while (g_main_context_pending(NULL)) {
-        g_main_context_iteration(NULL, TRUE);
+    for (int i = 0; i < 100 && g_main_context_pending(NULL); i++) {
+        g_main_context_iteration(NULL, FALSE);
     }
 
     /* use max 1/3 of window height for the completion */

@@ -2641,6 +2641,11 @@ static void tab_drop_downloads(Client *c)
  */
 static gboolean tab_free(Client *c)
 {
+    /* A nested main loop wait is still running for the client. */
+    if (c->state.sync_waits) {
+        return G_SOURCE_CONTINUE;
+    }
+
     if (c->state.search.last_query) {
         g_free(c->state.search.last_query);
     }

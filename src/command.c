@@ -177,7 +177,7 @@ gboolean command_yank(Client *c, const Arg *arg, char buf)
         /* copy web view selection to clipboard */
         webkit_web_view_execute_editing_command(c->webview, WEBKIT_EDITING_COMMAND_COPY);
         /* read back copy from clipboard */
-        yanked = util_clipboard_get_text(GTK_WIDGET(c->webview), TRUE);
+        yanked = util_clipboard_get_text(c, TRUE);
     } else {
         /* use current arg.s as new clipboard content */
         yanked = g_strdup(arg->s);

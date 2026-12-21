@@ -651,44 +651,86 @@ double util_js_result_as_number(JSCValue *value)
     return jsc_value_to_double(value);
 }
 
-/* Helper structure for synchronous clipboard reading */
+/* Maximum time in milliseconds to wait for the clipboard owner. */
+#define CLIPBOARD_TIMEOUT 2000
+
+/* Helper structure for synchronous clipboard reading. It is heap allocated,
+ * because the result may arrive after the caller gave up waiting. */
 typedef struct {
     GMainLoop *loop;
     char *result;
-    GdkClipboard *clipboard;
+    gboolean done;
+    gboolean timed_out;
+    gboolean abandoned;     /* caller does no longer wait, callback frees data */
 } ClipboardData;
 
 static void clipboard_text_received(GObject *source, GAsyncResult *result, gpointer user_data)
 {
     ClipboardData *data = (ClipboardData *)user_data;
-    data->result = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), result, NULL);
+    char *text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), result, NULL);
+
+    if (data->abandoned) {
+        g_free(text);
+        g_free(data);
+        return;
+    }
+    data->result = text;
+    data->done   = TRUE;
     g_main_loop_quit(data->loop);
+}
+
+static gboolean clipboard_timeout(gpointer user_data)
+{
+    ClipboardData *data = (ClipboardData *)user_data;
+
+    data->timed_out = TRUE;
+    g_main_loop_quit(data->loop);
+
+    return G_SOURCE_REMOVE;
 }
 
 /**
  * GTK4 clipboard helper - get text from clipboard (synchronous wrapper).
+ * Gives up after CLIPBOARD_TIMEOUT if the clipboard owner does not answer.
  * Returns string that must be freed with g_free, or NULL.
  */
-char *util_clipboard_get_text(GtkWidget *widget, gboolean primary)
+char *util_clipboard_get_text(Client *c, gboolean primary)
 {
     GdkDisplay *display;
-    ClipboardData data;
+    GdkClipboard *clipboard;
+    ClipboardData *data;
+    char *result = NULL;
+    guint timeout_id;
 
-    display = gtk_widget_get_display(widget);
-    data.clipboard = primary ? gdk_display_get_primary_clipboard(display)
-                             : gdk_display_get_clipboard(display);
-    data.result = NULL;
-    data.loop = g_main_loop_new(NULL, FALSE);
+    display   = gtk_widget_get_display(GTK_WIDGET(c->webview));
+    clipboard = primary ? gdk_display_get_primary_clipboard(display)
+                        : gdk_display_get_clipboard(display);
+    data       = g_new0(ClipboardData, 1);
+    data->loop = g_main_loop_new(NULL, FALSE);
 
     /* Read text asynchronously */
-    gdk_clipboard_read_text_async(data.clipboard, NULL,
-        clipboard_text_received, &data);
+    gdk_clipboard_read_text_async(clipboard, NULL, clipboard_text_received, data);
 
     /* Wait for the async operation to complete */
-    g_main_loop_run(data.loop);
-    g_main_loop_unref(data.loop);
+    timeout_id = g_timeout_add(CLIPBOARD_TIMEOUT, clipboard_timeout, data);
+    c->state.sync_waits++;
+    g_main_loop_run(data->loop);
+    c->state.sync_waits--;
+    g_main_loop_unref(data->loop);
+    data->loop = NULL;
 
-    return data.result;
+    if (data->done) {
+        if (!data->timed_out) {
+            g_source_remove(timeout_id);
+        }
+        result = data->result;
+        g_free(data);
+    } else {
+        g_warning("Timeout while reading the clipboard");
+        data->abandoned = TRUE;
+    }
+
+    return result;
 }
 
 /**

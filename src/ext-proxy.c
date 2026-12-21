@@ -62,10 +62,16 @@ void ext_proxy_eval_script(Client *c, char *js, GAsyncReadyCallback callback)
     }
 }
 
-/* Data structure for synchronous evaluation */
+/* Maximum time in milliseconds to wait for the web process to answer. */
+#define SYNC_EVAL_TIMEOUT 3000
+
+/* Data structure for synchronous evaluation. It is heap allocated, because
+ * the reply may arrive after the caller gave up waiting. */
 typedef struct {
     GVariant *result;
     gboolean done;
+    gboolean timed_out;
+    gboolean abandoned;     /* caller does no longer wait, callback frees data */
 } SyncEvalData;
 
 /* Callback for synchronous JavaScript evaluation */
@@ -80,7 +86,6 @@ static void on_sync_eval_finished(GObject *source_object, GAsyncResult *result, 
     if (error) {
         g_warning("Sync eval script failed: %s", error->message);
         g_error_free(error);
-        data->result = NULL;
     } else if (reply) {
         /* Copy the parameters since the reply will be freed */
         GVariant *params = webkit_user_message_get_parameters(reply);
@@ -91,32 +96,66 @@ static void on_sync_eval_finished(GObject *source_object, GAsyncResult *result, 
     }
 
     data->done = TRUE;
+    if (data->abandoned) {
+        if (data->result) {
+            g_variant_unref(data->result);
+        }
+        g_free(data);
+    }
+}
+
+static gboolean on_sync_eval_timeout(gpointer user_data)
+{
+    SyncEvalData *data = (SyncEvalData *)user_data;
+
+    data->timed_out = TRUE;
+
+    return G_SOURCE_REMOVE;
 }
 
 /**
  * Evaluate JavaScript synchronously using WebKitUserMessage.
  * WebKitGTK 6.0: Replaces D-Bus EvalJs method.
- * Uses GLib main loop iteration to wait for the async result.
+ * Uses GLib main loop iteration to wait for the async result, but gives up
+ * after SYNC_EVAL_TIMEOUT so a hanging web process does not freeze the UI.
+ * The client is kept alive while waiting, see tab_free().
  */
 GVariant *ext_proxy_eval_script_sync(Client *c, char *js)
 {
     WebKitUserMessage *message;
-    SyncEvalData data = { NULL, FALSE };
+    SyncEvalData *data;
+    GVariant *result = NULL;
     GMainContext *context;
+    guint timeout_id;
 
     g_return_val_if_fail(c != NULL && c->webview != NULL, NULL);
 
+    data = g_new0(SyncEvalData, 1);
     message = webkit_user_message_new("EvalJs", g_variant_new("(s)", js));
     webkit_web_view_send_message_to_page(c->webview, message, NULL,
-        on_sync_eval_finished, &data);
+        on_sync_eval_finished, data);
 
     /* Iterate the main loop until we get a response */
-    context = g_main_context_default();
-    while (!data.done) {
+    context    = g_main_context_default();
+    timeout_id = g_timeout_add(SYNC_EVAL_TIMEOUT, on_sync_eval_timeout, data);
+    c->state.sync_waits++;
+    while (!data->done && !data->timed_out) {
         g_main_context_iteration(context, TRUE);
     }
+    c->state.sync_waits--;
 
-    return data.result;
+    if (data->done) {
+        if (!data->timed_out) {
+            g_source_remove(timeout_id);
+        }
+        result = data->result;
+        g_free(data);
+    } else {
+        g_warning("Timeout while waiting for the web process to evaluate a script");
+        data->abandoned = TRUE;
+    }
+
+    return result;
 }
 
 /**
