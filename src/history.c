@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <glib.h>
 #include <sys/file.h>
+#include <unistd.h>
 
 #include "ascii.h"
 #include "completion.h"
@@ -240,8 +241,16 @@ static GList *load(FileStorage *s)
 static void write_to_file(GList *list, const char *file)
 {
     FILE *f;
-    if ((f = fopen(file, "w"))) {
+    /* Open without truncating, the file must only be emptied after the lock
+     * is held, or a concurrent writer could lose its data. */
+    if ((f = fopen(file, "a"))) {
         flock(fileno(f), LOCK_EX);
+        if (ftruncate(fileno(f), 0) != 0) {
+            g_warning("Could not truncate history file %s", file);
+            flock(fileno(f), LOCK_UN);
+            fclose(f);
+            return;
+        }
 
         /* overwrite the history file with new unique history items */
         for (GList *link = list; link; link = link->next) {

@@ -68,7 +68,11 @@ gboolean bookmark_remove(const char *uri)
     lines = util_get_lines(vb.files[FILES_BOOKMARK]);
     if (lines) {
         new = g_string_new(NULL);
-        len = g_strv_length(lines) - 1;
+        len = g_strv_length(lines);
+        /* ignore the empty item after the last newline */
+        if (len && !*lines[len - 1]) {
+            len--;
+        }
         for (i = 0; i < len; i++) {
             line = lines[i];
             g_strstrip(line);

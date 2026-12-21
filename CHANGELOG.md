@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
 ### Fixed
+* Fix crash when a tab is closed while view-source (`gf`) or a deferred input
+  cleanup is still pending
+* Do not lose history entries written by another instance while the history
+  file is rewritten
+* Fix the last bookmark being dropped by `:bookmark-remove` and wrong or empty
+  entries from the queue when the file has no trailing newline
 * Fix memory leaks and out-of-bounds reads in setting handling, key mapping,
   shortcut parsing, normal mode and the webextension JavaScript evaluation
 * Fix crashes when a tab with running downloads is closed forcibly

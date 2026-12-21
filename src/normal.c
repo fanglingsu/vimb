@@ -77,7 +77,7 @@ static VbResult normal_search(Client *c, const NormalCmdInfo *info);
 static VbResult normal_search_selection(Client *c, const NormalCmdInfo *info);
 static VbResult normal_view_inspector(Client *c, const NormalCmdInfo *info);
 static VbResult normal_view_source(Client *c, const NormalCmdInfo *info);
-static void normal_view_source_loaded(WebKitWebResource *resource, GAsyncResult *res, Client *c);
+static void normal_view_source_loaded(WebKitWebResource *resource, GAsyncResult *res, GObject *request);
 static VbResult normal_yank(Client *c, const NormalCmdInfo *info);
 static VbResult normal_zoom(Client *c, const NormalCmdInfo *info);
 
@@ -862,26 +862,41 @@ static VbResult normal_view_source(Client *c, const NormalCmdInfo *info)
         return RESULT_ERROR;
     }
 
+    /* The tab may be closed before the data arrive, so the callback gets a
+     * request object that holds the client only as long as it is alive. */
+    if (c->state.view_source) {
+        g_object_set_data(c->state.view_source, "client", NULL);
+    }
+    c->state.view_source = g_object_new(G_TYPE_OBJECT, NULL);
+    g_object_set_data(c->state.view_source, "client", c);
+
     webkit_web_resource_get_data(resource, NULL,
-            (GAsyncReadyCallback)normal_view_source_loaded, c);
+            (GAsyncReadyCallback)normal_view_source_loaded, c->state.view_source);
 
     return RESULT_COMPLETE;
 }
 
 static void normal_view_source_loaded(WebKitWebResource *resource,
-    GAsyncResult *res, Client *c)
+    GAsyncResult *res, GObject *request)
 {
+    Client *c = g_object_get_data(request, "client");
     gsize length;
     guchar *data = NULL;
     char *text = NULL;
 
     data = webkit_web_resource_get_data_finish(resource, res, &length, NULL);
-    if (data) {
-        text = g_strndup((gchar*)data, length);
-        command_spawn_editor(c, &((Arg){0, (char *)text}), NULL, NULL);
-        g_free(data);
-        g_free(text);
+    if (c) {
+        if (c->state.view_source == request) {
+            c->state.view_source = NULL;
+        }
+        if (data) {
+            text = g_strndup((gchar*)data, length);
+            command_spawn_editor(c, &((Arg){0, (char *)text}), NULL, NULL);
+            g_free(text);
+        }
     }
+    g_free(data);
+    g_object_unref(request);
 }
 
 static VbResult normal_yank(Client *c, const NormalCmdInfo *info)

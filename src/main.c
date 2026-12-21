@@ -2734,6 +2734,13 @@ static void tab_close(Client *c, gboolean force)
     /* Remove from client list, link still points to the slot holding c. */
     *link = c->next;
 
+    /* Drop pending sources and requests that still refer to the client. */
+    g_idle_remove_by_data(c);
+    if (c->state.view_source) {
+        g_object_set_data(c->state.view_source, "client", NULL);
+        c->state.view_source = NULL;
+    }
+
     g_idle_add((GSourceFunc)tab_free, c);
 
     /* If no more tabs, quit */

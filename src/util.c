@@ -313,10 +313,14 @@ char *util_file_pop_line(const char *file, int *item_count)
 
     if (lines) {
         len = g_strv_length(lines);
+        /* ignore the empty item after the last newline */
+        if (len && !*lines[len - 1]) {
+            len--;
+        }
         if (len) {
             line = g_strdup(lines[0]);
-            /* minus one for last empty item and one for popped item */
-            count = len - 2;
+            /* count of the remaining lines after the popped one */
+            count = len - 1;
             new   = g_strjoinv("\n", lines + 1);
             util_file_set_content(file, new);
             g_free(new);
