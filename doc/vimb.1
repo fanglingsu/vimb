@@ -1244,6 +1244,8 @@ Default Full-Content zoom level in percent. Default is 100.
 .B download-command (string)
 A command with placeholder '%s' that will be invoked to download a URI in
 case 'download-use-external' is enabled.
+In a 'sh -c' script the placeholder is replaced by "$1" and the URI is passed
+as positional parameter, so '%s' must not be quoted there.
 .RS
 .TP
 The following additional environment variable are available:

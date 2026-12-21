@@ -1397,7 +1397,7 @@ static void on_webdownload_response_received(WebKitDownload *download,
 static void spawn_download_command(Client *c, WebKitURIResponse *response)
 {
     char *cmd;
-    char **argv, **envp;
+    char **parsed, **argv, **envp;
     int argc;
     GError *error = NULL;
 
