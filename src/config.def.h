@@ -63,6 +63,8 @@
 #define SETTING_HOME_PAGE                     "about:blank"
 /* show-tabs allowed values always, auto, never */
 #define SETTING_SHOW_TABS                     "always"
+/* tabbar-position allowed values top, bottom, left, right */
+#define SETTING_TABBAR_POSITION               "top"
 
 /* cookie-accept allowed values always, origin, never */
 #define SETTING_COOKIE_ACCEPT                 "always"
