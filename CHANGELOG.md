@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Add setting `tabbar-position` to place the tab bar at the `top` (default),
   `bottom`, `left` or `right`, so tabs can be shown as a vertical column (#836)
 
-## Changed
+### Changed
 * Document in the manpage that a blank window on systems without working
   OpenGL/Vulkan is not fixed by `hardware-acceleration-policy=never` and can be
   worked around with `GDK_DISABLE=gl,egl,glx,vulkan`, `GSK_RENDERER=cairo` or
@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
 ### Fixed
+* Do not drop characters of the escaped string when exceptions are given to
+  `util_strescape`, pass the excepted characters through unescaped
+* Do not freeze the browser when the web process or the clipboard owner does not
+  answer: synchronous script evaluation and clipboard reads give up after a
+  timeout, and a tab is not freed while such a wait is running
 * Fix crash when a tab is closed while view-source (`gf`) or a deferred input
   cleanup is still pending
 * Do not lose history entries written by another instance while the history

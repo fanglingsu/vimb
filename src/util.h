@@ -51,7 +51,7 @@ gboolean util_fill_completion(GListStore *store, const char *input, GList *src);
 gboolean util_filename_fill_completion(GListStore *store, const char *input);
 char *util_js_result_as_string(JSCValue *value);
 double util_js_result_as_number(JSCValue *value);
-char *util_clipboard_get_text(GtkWidget *widget, gboolean primary);
+char *util_clipboard_get_text(Client *c, gboolean primary);
 void util_clipboard_set_text(GtkWidget *widget, const char *text, gboolean primary);
 gboolean util_parse_expansion(const char **input, GString *str, int flags,
         const char *quoteable);

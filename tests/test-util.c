@@ -268,7 +268,7 @@ static void test_strescape(void)
         {"", "", NULL},
         {"foo", "foo", NULL},
         {"a\nb\nc", "a\\nb\\nc", NULL},
-        {"foo\"bar", "foo\\bar", NULL},
+        {"foo\"bar", "foo\\\"bar", NULL},
         {"s\\t", "s\\\\t", NULL},
         {"u\bv", "u\\bv", NULL},
         {"w\fx", "w\\fx", NULL},
@@ -279,8 +279,8 @@ static void test_strescape(void)
         {"❧äüö\n@foo\t\"bar\"", "❧äüö\n@foo\t\\\"bar\\\"", "\n\t"},
     };
     for (i = 0; i < LENGTH(data); i++) {
-        value = util_strescape(data->in, data->excludes);
-        g_assert_cmpstr(value, ==, data->expected);
+        value = util_strescape(data[i].in, data[i].excludes);
+        g_assert_cmpstr(value, ==, data[i].expected);
         g_free(value);
     }
 }
