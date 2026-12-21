@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
 ### Fixed
+* Fixed shell command injection through the download URL when the external
+  `download-command` was used: `%s` is now substituted after the command is
+  split; for `sh -c` scripts the URL is passed as positional parameter `$1`
+  and `%s` is replaced by `"$1"`, so `%s` must not be quoted in the script
+* Fixed leaks of the user content manager per tab and of script message values
+  on every scroll and focus message
+* Fixed hint filter text with quotes breaking out of the JavaScript string
+* Fixed a stale message timer that could fire on a closed tab
+* Fixed wrong hex digits for non-ASCII keys in the showcmd area
 * Do not drop characters of the escaped string when exceptions are given to
   `util_strescape`, pass the excepted characters through unescaped
 * Do not freeze the browser when the web process or the clipboard owner does not

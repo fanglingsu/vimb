@@ -27,6 +27,7 @@
 #include "command.h"
 #include "input.h"
 #include "map.h"
+#include "util.h"
 #include "normal.h"
 #include "ext-proxy.h"
 
@@ -229,9 +230,12 @@ void hints_create(Client *c, const char *input)
     }
 
     if (GET_BOOL(c, "hint-match-element")) {
-        jsargs = g_strdup_printf("'%s'", *(input + hints.promptlen) ? input + hints.promptlen : "");
+        char *filter = util_strescape(input + hints.promptlen, NULL);
+
+        jsargs = g_strdup_printf("\"%s\"", filter);
         call_hints_function(c, "filter", jsargs, FALSE);
         g_free(jsargs);
+        g_free(filter);
     }
 }
 

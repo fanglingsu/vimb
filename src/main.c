@@ -200,7 +200,7 @@ gboolean vb_download_set_destination(Client *c, WebKitDownload *download,
         file = util_build_path(path, download_path);
 
         /* if file is an directory append a file name */
-        if (g_file_test(file, (G_FILE_TEST_IS_DIR))) {
+        if (file && g_file_test(file, (G_FILE_TEST_IS_DIR))) {
             dir  = file;
             file = g_build_filename(dir, suggested_filename, NULL);
             g_free(dir);
@@ -1007,6 +1007,11 @@ static void input_print(Client *c, MessageType type, gboolean hide,
 
     if (hide) {
         /* add timeout function */
+        /* Replace a pending timeout, else its source id would be lost and the
+         * source would outlive the client. */
+        if (c->state.input_timer > 0) {
+            g_source_remove(c->state.input_timer);
+        }
         c->state.input_timer = g_timeout_add_seconds(MESSAGE_TIMEOUT, (GSourceFunc)input_clear, c);
     } else if (c->state.input_timer > 0) {
         /* If there is already a timeout function but the input box content is
@@ -1394,24 +1399,80 @@ static void on_webdownload_response_received(WebKitDownload *download,
     webkit_download_cancel(download);
 }
 
+/**
+ * Build the argv for the download command from the already split command. The
+ * URI is remote controlled, so it must never become part of a string that gets
+ * parsed as command line. For a "sh -c <script>" call each "%s" in the script
+ * is replaced by "$1" and the URI is passed as positional parameter $1, so the
+ * shell never parses it. Else "%s" is replaced in each argument directly.
+ * The placeholder must not be quoted in a script.
+ */
+static char **download_command_build_argv(char **argv, int argc, const char *uri)
+{
+    static const char *shells[] = {"sh", "bash", "dash", "zsh", "ksh", NULL};
+    gboolean is_script = FALSE;
+    GPtrArray *out = g_ptr_array_new();
+    const char *repl = uri;
+    int i;
+
+    if (argc >= 3 && strcmp(argv[1], "-c") == 0) {
+        char *name = g_path_get_basename(argv[0]);
+
+        for (i = 0; shells[i]; i++) {
+            if (strcmp(name, shells[i]) == 0) {
+                is_script = TRUE;
+                break;
+            }
+        }
+        g_free(name);
+    }
+    if (is_script) {
+        repl = "\"$1\"";
+    }
+
+    for (i = 0; i < argc; i++) {
+        /* in a script only the script (argv[2]) holds the placeholder */
+        if ((!is_script || i == 2) && strstr(argv[i], "%s")) {
+            char **parts = g_strsplit(argv[i], "%s", -1);
+
+            g_ptr_array_add(out, g_strjoinv(repl, parts));
+            g_strfreev(parts);
+        } else {
+            g_ptr_array_add(out, g_strdup(argv[i]));
+        }
+    }
+    if (is_script) {
+        /* sh -c script [$0 ...]: add $0 if missing, insert the URI as $1 */
+        if (argc == 3) {
+            g_ptr_array_add(out, g_strdup(argv[0]));
+            g_ptr_array_add(out, g_strdup(uri));
+        } else {
+            g_ptr_array_insert(out, 4, g_strdup(uri));
+        }
+    }
+    g_ptr_array_add(out, NULL);
+
+    return (char**)g_ptr_array_free(out, FALSE);
+}
+
 static void spawn_download_command(Client *c, WebKitURIResponse *response)
 {
-    char *cmd;
+    const char *uri;
     char **parsed, **argv, **envp;
     int argc;
     GError *error = NULL;
 
-    cmd = g_strdup_printf(GET_CHAR(c, "download-command"),
-            webkit_uri_response_get_uri(response));
-
-    if (!g_shell_parse_argv(cmd, &argc, &argv, &error)) {
+    if (!g_shell_parse_argv(GET_CHAR(c, "download-command"), &argc, &parsed, &error)) {
         g_warning("Could not parse download-command '%s': %s",
-                cmd,
+                GET_CHAR(c, "download-command"),
                 error->message);
         g_error_free(error);
-        g_free(cmd);
         return;
     }
+
+    uri = webkit_uri_response_get_uri(response);
+    argv = download_command_build_argv(parsed, argc, uri ? uri : "");
+    g_strfreev(parsed);
 
     envp = g_get_environ();
     envp = g_environ_setenv(envp, "VIMB_DOWNLOAD_PATH",
@@ -1424,7 +1485,6 @@ static void spawn_download_command(Client *c, WebKitURIResponse *response)
         g_warning("%s", error->message);
         g_clear_error(&error);
     }
-    g_free(cmd);
     g_strfreev(envp);
     g_strfreev(argv);
 }
@@ -1890,7 +1950,7 @@ static void on_webview_notify_uri(WebKitWebView *webview, GParamSpec *pspec, Cli
     c->state.uri = util_sanitize_uri(webkit_web_view_get_uri(c->webview));
 
     update_urlbar(c);
-    g_setenv("VIMB_URI", c->state.uri, TRUE);
+    g_setenv("VIMB_URI", c->state.uri ? c->state.uri : "", TRUE);
 }
 
 /**
@@ -3044,6 +3104,8 @@ static WebKitWebView *webview_new(Client *c, WebKitWebView *webview)
     webkit_user_content_manager_register_script_message_handler(ucm, "scroll", NULL);
     g_signal_connect(ucm, "script-message-received::focus", G_CALLBACK(on_script_message_focus), NULL);
     g_signal_connect(ucm, "script-message-received::scroll", G_CALLBACK(on_script_message_scroll), NULL);
+    /* The webview holds its own reference to the content manager. */
+    g_object_unref(ucm);
 
     return new;
 }
@@ -3243,6 +3305,7 @@ static void on_script_message_focus(WebKitUserContentManager *manager,
     }
 
     is_editable = jsc_value_to_boolean(editable_val);
+    g_object_unref(editable_val);
 
     /* Find the client by matching the UserContentManager.
      * Since user scripts don't have easy access to the page ID,
@@ -3286,13 +3349,9 @@ static void on_script_message_scroll(WebKitUserContentManager *manager,
     percent_val = jsc_value_object_get_property(value, "percent");
     top_val = jsc_value_object_get_property(value, "top");
 
-    if (!max_val || !percent_val || !top_val) {
-        return;
-    }
-
     /* Find the client for this webview
      * Since we don't have page_id in the message, we need to find it differently */
-    for (c = vb.clients; c; c = c->next) {
+    for (c = vb.clients; max_val && percent_val && top_val && c; c = c->next) {
         WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(
             WEBKIT_WEB_VIEW(c->webview));
         if (ucm == manager) {
@@ -3306,6 +3365,11 @@ static void on_script_message_scroll(WebKitUserContentManager *manager,
             break;
         }
     }
+
+    /* jsc_value_object_get_property() returns a new reference. */
+    g_clear_object(&max_val);
+    g_clear_object(&percent_val);
+    g_clear_object(&top_val);
 }
 
 static gboolean profileOptionArgFunc(const gchar *option_name,
