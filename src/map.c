@@ -664,7 +664,7 @@ static char *transchar(int c)
         trans[i++] = CTRL(c);
     } else if ((unsigned)c >= 0x80) {
 /* convert the lower 4 bits of byte n to its hex character */
-#define NR2HEX(n)   (n & 0xf) <= 9 ? (n & 0xf) + '0' : (c & 0xf) - 10 + 'a'
+#define NR2HEX(n)   (((n) & 0xf) <= 9 ? ((n) & 0xf) + '0' : ((n) & 0xf) - 10 + 'a')
         trans[i++] = '<';
         trans[i++] = NR2HEX((unsigned)c >> 4);
         trans[i++] = NR2HEX((unsigned)c);
