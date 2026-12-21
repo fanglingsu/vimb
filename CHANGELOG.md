@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   from 1
 * Add setting `show-tabs` to control the tab bar visibility: `always` (default),
   `auto` (only if more than one tab is open) or `never`
+* Add setting `tabbar-position` to place the tab bar at the `top` (default),
+  `bottom`, `left` or `right`, so tabs can be shown as a vertical column (#836)
 
 ## Changed
 * Document in the manpage that a blank window on systems without working

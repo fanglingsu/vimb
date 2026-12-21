@@ -59,6 +59,7 @@ static int download_path(Client *c, const char *name, DataType type, void *value
 static int fullscreen(Client *c, const char *name, DataType type, void *value, void *data);
 static int geolocation(Client *c, const char *name, DataType type, void *value, void *data);
 static int show_tabs(Client *c, const char *name, DataType type, void *value, void *data);
+static int tabbar_position(Client *c, const char *name, DataType type, void *value, void *data);
 static int gui_style(Client *c, const char *name, DataType type, void *value, void *data);
 static int hardware_acceleration_policy(Client *c, const char *name, DataType type, void *value, void *data);
 static int input_autohide(Client *c, const char *name, DataType type, void *value, void *data);
@@ -183,6 +184,7 @@ void setting_init(Client *c)
     setting_add(c, "fullscreen", TYPE_BOOLEAN, &off, fullscreen, 0, NULL);
     /* The tab bar is shared by all tabs, so a new tab inherits the current mode. */
     setting_add(c, "show-tabs", TYPE_CHAR, vb.config.show_tabs ? vb.config.show_tabs : SETTING_SHOW_TABS, show_tabs, 0, NULL);
+    setting_add(c, "tabbar-position", TYPE_CHAR, vb.config.tabbar_position ? vb.config.tabbar_position : SETTING_TABBAR_POSITION, tabbar_position, 0, NULL);
     setting_add(c, "show-titlebar", TYPE_BOOLEAN, &on, window_decorate, 0, NULL);
     i = 100;
     setting_add(c, "default-zoom", TYPE_INTEGER, &i, default_zoom, 0, NULL);
@@ -594,6 +596,27 @@ static int fullscreen(Client *c, const char *name, DataType type, void *value, v
     return CMD_SUCCESS;
 }
 
+/**
+ * Store value of a setting that is shared by all tabs in *store and let all
+ * clients report the same value.
+ */
+static void set_shared_string(Client *c, const char *name, const char *value, char **store)
+{
+    if (g_strcmp0(*store, value) != 0) {
+        char *copy = g_strdup(value);
+
+        g_free(*store);
+        *store = copy;
+    }
+    for (Client *o = vb.clients; o; o = o->next) {
+        Setting *s = o != c && o->config.settings ? g_hash_table_lookup(o->config.settings, name) : NULL;
+
+        if (s) {
+            OVERWRITE_STRING(s->value.s, value);
+        }
+    }
+}
+
 static int show_tabs(Client *c, const char *name, DataType type, void *value, void *data)
 {
     char *mode = (char *)value;
@@ -602,21 +625,23 @@ static int show_tabs(Client *c, const char *name, DataType type, void *value, vo
         vb_echo(c, MSG_ERROR, FALSE, "%s must be in [always, auto, never]", name);
         return CMD_ERROR | CMD_KEEPINPUT;
     }
-    /* The tab bar is shared by all tabs: keep the mode global and let all
-     * tabs report the same value. */
-    if (g_strcmp0(vb.config.show_tabs, mode) != 0) {
-        char *copy = g_strdup(mode);
+    /* The tab bar is shared by all tabs: keep the mode global. */
+    set_shared_string(c, name, mode, &vb.config.show_tabs);
+    vb_tabbar_update();
 
-        g_free(vb.config.show_tabs);
-        vb.config.show_tabs = copy;
-    }
-    for (Client *o = vb.clients; o; o = o->next) {
-        Setting *s = o != c && o->config.settings ? g_hash_table_lookup(o->config.settings, name) : NULL;
+    return CMD_SUCCESS;
+}
 
-        if (s) {
-            OVERWRITE_STRING(s->value.s, mode);
-        }
+static int tabbar_position(Client *c, const char *name, DataType type, void *value, void *data)
+{
+    char *position = (char *)value;
+
+    if (strcmp("top", position) != 0 && strcmp("bottom", position) != 0
+        && strcmp("left", position) != 0 && strcmp("right", position) != 0) {
+        vb_echo(c, MSG_ERROR, FALSE, "%s must be in [top, bottom, left, right]", name);
+        return CMD_ERROR | CMD_KEEPINPUT;
     }
+    set_shared_string(c, name, position, &vb.config.tabbar_position);
     vb_tabbar_update();
 
     return CMD_SUCCESS;

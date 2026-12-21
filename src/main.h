@@ -302,6 +302,7 @@ struct Vimb {
         guint   history_max;
         guint   closed_max;
         char    *show_tabs;     /* show-tabs mode: always, auto, never */
+        char    *tabbar_position; /* tabbar-position: top, bottom, left, right */
     } config;
     GtkCssProvider *style_provider;
     gboolean    no_maximize;

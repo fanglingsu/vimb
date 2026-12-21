@@ -2825,16 +2825,28 @@ int vb_get_tab_count(void)
 
 /**
  * Show or hide the tab bar according to the global show-tabs mode (always,
- * auto, never). In auto mode the tab bar is only visible with more than one
- * tab. To be called after the mode changed or tabs were added or removed.
+ * auto, never) and place it according to tabbar-position (top, bottom, left,
+ * right). In auto mode the tab bar is only visible with more than one tab. To
+ * be called after a setting changed or tabs were added or removed.
  */
 void vb_tabbar_update(void)
 {
 #ifndef FEATURE_NO_TABS
     const char *mode = vb.config.show_tabs;
+    const char *position = vb.config.tabbar_position;
     gboolean show;
 
-    if (!vb.notebook || !mode) return;
+    if (!vb.notebook) return;
+
+    if (position) {
+        GtkPositionType pos = GTK_POS_TOP;
+
+        if (g_str_equal(position, "bottom")) pos = GTK_POS_BOTTOM;
+        else if (g_str_equal(position, "left")) pos = GTK_POS_LEFT;
+        else if (g_str_equal(position, "right")) pos = GTK_POS_RIGHT;
+        gtk_notebook_set_tab_pos(GTK_NOTEBOOK(vb.notebook), pos);
+    }
+    if (!mode) return;
 
     show = g_str_equal(mode, "always")
         || (g_str_equal(mode, "auto") && vb_get_tab_count() > 1);
