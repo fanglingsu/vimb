@@ -68,6 +68,8 @@ char *util_build_path(const char *path, const char *dir)
                 g_free(dexp);
             }
             g_free(fexp);
+        } else {
+            g_free(fexp);
         }
     }
 
@@ -406,7 +408,7 @@ gboolean util_file_set_content(const char *file, const char *contents)
     length   = strlen(contents);
 
     if (fd == -1) {
-        g_error("Failed to create file %s: %s", tmp_name, g_strerror(errno));
+        g_warning("Failed to create file %s: %s", tmp_name, g_strerror(errno));
 
         goto out;
     }
@@ -419,7 +421,7 @@ gboolean util_file_set_content(const char *file, const char *contents)
             if (errno == EINTR) {
                 continue;
             }
-            g_error("Failed to write to file %s: write() failed: %s",
+            g_warning("Failed to write to file %s: write() failed: %s",
                     tmp_name, g_strerror(errno));
             close(fd);
             g_unlink(tmp_name);
@@ -440,7 +442,7 @@ gboolean util_file_set_content(const char *file, const char *contents)
 
     /* Atomic rename the temporary file into the destination file. */
     if (g_rename(tmp_name, file) == -1) {
-        g_error("Failed to rename file %s to %s: g_rename() failed: %s",
+        g_warning("Failed to rename file %s to %s: g_rename() failed: %s",
                 tmp_name, file, g_strerror(errno));
         g_unlink(tmp_name);
         goto out;
@@ -863,7 +865,10 @@ char *util_sanitize_uri(const char *uri_str)
         return for_display;
     }
 
-    uri           = g_uri_parse(for_display, G_URI_FLAGS_HAS_PASSWORD, NULL);
+    uri = g_uri_parse(for_display, G_URI_FLAGS_HAS_PASSWORD, NULL);
+    if (!uri) {
+        return for_display;
+    }
     sanitized_uri = g_uri_to_string_partial(uri, G_URI_HIDE_PASSWORD);
     g_uri_unref(uri);
     g_free(for_display);
@@ -983,7 +988,7 @@ gboolean util_wildmatch(const char *pattern, const char *subject)
     for (count = 0; *pattern; pattern = (*end == ',' ? end + 1 : end), count++) {
         /* find end of the pattern - but be careful with comma in curly braces */
         braces = 0;
-        for (end = pattern; *end && (*end != ',' || braces || *(end - 1) == '\\'); ++end) {
+        for (end = pattern; *end && (*end != ',' || braces || (end != pattern && *(end - 1) == '\\')); ++end) {
             if (*end == '{') {
                 braces++;
             } else if (*end == '}') {

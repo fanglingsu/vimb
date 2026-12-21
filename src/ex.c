@@ -714,7 +714,7 @@ static gboolean parse_command_name(Client *c, const char **input, ExArg *arg)
         /* read until next whitespace or end of input to get command name for
          * error message - vim uses the whole rest of the input string - but
          * the first word seems to bee enough for the error message */
-        for (; len < (LENGTH(cmd) - 1) && *input && !VB_IS_SPACE(**input); (*input)++) {
+        for (; len < (LENGTH(cmd) - 1) && **input && !VB_IS_SPACE(**input); (*input)++) {
             cmd[len++] = **input;
         }
         cmd[len] = '\0';
@@ -1657,7 +1657,7 @@ static void history_rewind(void)
 {
     if (exhist.active) {
         /* free temporary used history list */
-        g_list_free_full(exhist.active, (GDestroyNotify)g_free);
+        g_list_free_full(g_list_first(exhist.active), (GDestroyNotify)g_free);
         exhist.active = NULL;
 
         OVERWRITE_STRING(exhist.prefix, NULL);

@@ -296,7 +296,7 @@ VbResult normal_keypress(Client *c, int key)
     if (info.phase == PHASE_COMPLETE) {
         /* TODO allow more commands - some that are looked up via command key
          * direct and those that are searched via binary search */
-        if ((guchar)info.key <= LENGTH(commands) && commands[(guchar)info.key].func) {
+        if ((guchar)info.key < LENGTH(commands) && commands[(guchar)info.key].func) {
             res = commands[(guchar)info.key].func(c, &info);
         } else {
             /* let gtk handle the keyevent if we have no command attached to it */
@@ -461,12 +461,14 @@ static VbResult normal_focus_last_active(Client *c, const NormalCmdInfo *info)
     g_variant_get(variant, "(bs)", &success, &script_result);
     g_variant_unref(variant);
     if (!success) {
+        g_free(script_result);
         return RESULT_ERROR;
     }
 
     if (*script_result == '0') {
         ext_proxy_focus_input(c);
     }
+    g_free(script_result);
 
     return RESULT_COMPLETE;
 }

@@ -306,7 +306,7 @@ gboolean command_spawn_editor(Client *c, const Arg *arg,
     }
 
     /* spawn editor */
-    command = g_strdup_printf(editor_command, file_path);
+    command = util_str_replace("%s", file_path, editor_command);
     if (g_shell_parse_argv(command, &argc, &argv, NULL)) {
         success = g_spawn_async(
             NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,

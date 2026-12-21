@@ -52,19 +52,22 @@ gboolean ext_util_js_eval(JSCContext *ctx, const char *script, JSCValue **result
     exc = jsc_context_get_exception(ctx);
 
     if (exc) {
-        /* WebKitGTK 6.0: Convert exception to string value */
         char *exc_str = jsc_exception_to_string(exc);
         g_warning("JavaScript evaluation error: %s", exc_str);
-        if (result) {
-            *result = jsc_value_new_string(ctx, exc_str);
-        }
         g_free(exc_str);
         jsc_context_clear_exception(ctx);
+        g_clear_object(&res);
+        if (result) {
+            *result = NULL;
+        }
         return FALSE;
     }
 
+    /* The caller owns the returned value. */
     if (result) {
-        *result = res ? g_object_ref(res) : NULL;
+        *result = res;
+    } else {
+        g_clear_object(&res);
     }
     return TRUE;
 }

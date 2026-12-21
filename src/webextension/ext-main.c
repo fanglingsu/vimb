@@ -55,7 +55,7 @@ void webkit_web_process_extension_initialize_with_user_data(WebKitWebProcessExte
     WebKitScriptWorld *world;
 
     /* Initialize the page frames hash table */
-    ext.page_frames = g_hash_table_new(g_direct_hash, g_direct_equal);
+    ext.page_frames = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_object_unref);
 
     /* Connect to page-created signal to handle new pages */
     g_signal_connect(extension, "page-created", G_CALLBACK(on_page_created), NULL);
@@ -77,8 +77,8 @@ static void on_window_object_cleared(WebKitScriptWorld *world, WebKitWebPage *pa
     /* Only store the main frame */
     if (webkit_frame_is_main_frame(frame)) {
         guint64 page_id = webkit_web_page_get_id(page);
-        /* Store the frame reference - the frame is owned by WebKit, we just keep a pointer */
-        g_hash_table_insert(ext.page_frames, GUINT_TO_POINTER(page_id), frame);
+        /* Keep our own reference, the frame may be finalized by WebKit otherwise */
+        g_hash_table_insert(ext.page_frames, GUINT_TO_POINTER(page_id), g_object_ref(frame));
     }
 }
 
@@ -165,8 +165,12 @@ static gboolean on_web_page_user_message_received(WebKitWebPage *web_page,
                         g_variant_new("(bs)", TRUE, result_str ? result_str : ""));
                     webkit_user_message_send_reply(message, reply);
                     g_free(result_str);
+                    g_object_unref(result);
+                    g_object_unref(js_context);
                     return TRUE;
                 }
+                g_clear_object(&result);
+                g_object_unref(js_context);
             }
         }
 
@@ -191,6 +195,7 @@ static gboolean on_web_page_user_message_received(WebKitWebPage *web_page,
 
             if (js_context) {
                 ext_util_js_eval(js_context, js_code, NULL);
+                g_object_unref(js_context);
             }
         }
         return TRUE;
@@ -206,6 +211,7 @@ static gboolean on_web_page_user_message_received(WebKitWebPage *web_page,
 
             if (js_context) {
                 ext_util_js_eval(js_context, JS_FOCUS_INPUT, NULL);
+                g_object_unref(js_context);
             }
         }
         return TRUE;
@@ -229,6 +235,7 @@ static gboolean on_web_page_user_message_received(WebKitWebPage *web_page,
                 ext_util_js_eval(js_context, js, NULL);
                 g_free(js);
                 g_free(escaped_id);
+                g_object_unref(js_context);
             }
         }
         return TRUE;
@@ -252,6 +259,7 @@ static gboolean on_web_page_user_message_received(WebKitWebPage *web_page,
                 ext_util_js_eval(js_context, js, NULL);
                 g_free(js);
                 g_free(escaped_id);
+                g_object_unref(js_context);
             }
         }
         return TRUE;

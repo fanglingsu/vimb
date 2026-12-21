@@ -62,24 +62,41 @@ gboolean handler_remove(Handler *h, const char *key)
 
 gboolean handler_handle_uri(Handler *h, const char *uri)
 {
-    char *handler, *cmd;
+    char *handler, *file;
+    char **argv;
+    int argc, i;
     GError *error = NULL;
-    gboolean res;
+    gboolean res  = FALSE;
 
     if (!(handler = handler_lookup(h, uri))) {
         return FALSE;
     }
 
-    cmd = g_strdup_printf(handler, uri);
-    if (!g_spawn_command_line_async(cmd, &error)) {
-        g_warning("Can't run '%s': %s", cmd, error->message);
+    /* Split the command template first and substitute the uri into the
+     * resulting arguments, so the uri can not inject further arguments or
+     * be interpreted as format string. */
+    if (!g_shell_parse_argv(handler, &argc, &argv, &error)) {
+        g_warning("Can't run '%s': %s", handler, error->message);
         g_clear_error(&error);
-        res = FALSE;
+        return FALSE;
+    }
+
+    for (i = 0; i < argc; i++) {
+        if (strstr(argv[i], "%s")) {
+            file = util_str_replace("%s", uri, argv[i]);
+            g_free(argv[i]);
+            argv[i] = file;
+        }
+    }
+
+    if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) {
+        g_warning("Can't run '%s': %s", handler, error->message);
+        g_clear_error(&error);
     } else {
         res = TRUE;
     }
 
-    g_free(cmd);
+    g_strfreev(argv);
     return res;
 }
 

@@ -185,6 +185,9 @@ static int get_max_placeholder(const char *str)
 
     for (n = 0, res = -1; *str; str++) {
         if (*str == '$') {
+            if (!*(str + 1)) {
+                break;
+            }
             n = *(++str) - '0';
             if (0 <= n && n <= 9 && n > res) {
                 res = n;

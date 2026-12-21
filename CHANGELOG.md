@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
 ### Fixed
+* Fix memory leaks and out-of-bounds reads in setting handling, key mapping,
+  shortcut parsing, normal mode and the webextension JavaScript evaluation
+* Fix crashes when a tab with running downloads is closed forcibly
+* Do not interpret protocol handler and `editor-command` templates as printf
+  format strings and pass the URI to handlers as a single argument
+* Show the sanitized URI without credentials when hovering links
+* Do not abort the browser when writing a file fails
 * Fixed crash (use-after-free) when closing a tab with a mapping like
   `nmap <C-w> :tabclose<CR>`: the client was freed while the key mapping was
   still processing it. Closed clients are now freed from the main loop (#841)

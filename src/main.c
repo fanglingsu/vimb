@@ -226,8 +226,10 @@ gboolean vb_download_set_destination(Client *c, WebKitDownload *download,
 
         /* position on .tar. (special case, extension with two dots),
          * position on last dot (if any) otherwise */
-        if (!(dot_pos = strstr(file, ".tar."))) {
-            dot_pos = strrchr(file, '.');
+        const char *base = strrchr(file, '/');
+        base = base ? base + 1 : file;
+        if (!(dot_pos = strstr(base, ".tar."))) {
+            dot_pos = strrchr(base, '.');
         }
 
         /* the position to insert the suffix at */
@@ -345,15 +347,14 @@ void vb_enter(Client *c, char id)
 void vb_enter_prompt(Client *c, char id, const char *prompt, gboolean print_prompt)
 {
     /* set the prompt to be accessible in vb_enter */
-    strncpy(c->state.prompt, prompt, PROMPT_SIZE - 1);
-    c->state.prompt[PROMPT_SIZE - 1] = '\0';
+    g_strlcpy(c->state.prompt, prompt, PROMPT_SIZE);
 
     vb_enter(c, id);
 
     if (print_prompt) {
         /* set it after the mode was entered so that the modes input change
          * event listener could grep the new prompt */
-        vb_echo_force(c, MSG_NORMAL, FALSE, c->state.prompt);
+        vb_echo_force(c, MSG_NORMAL, FALSE, "%s", c->state.prompt);
     }
 }
 
@@ -804,7 +805,7 @@ void vb_statusbar_show_hover_url(Client *c, VbLinkType type, const char *uri)
     }
 
     sanitized_uri = util_sanitize_uri(uri);
-    msg           = g_strconcat(type_label, uri, NULL);
+    msg           = g_strconcat(type_label, sanitized_uri, NULL);
     gtk_label_set_text(GTK_LABEL(c->statusbar.left), msg);
     g_free(msg);
     g_free(sanitized_uri);
@@ -1448,7 +1449,7 @@ static void on_webdownload_failed(WebKitDownload *download,
 
     /* get the failed download's destination uri */
     g_object_get(download, "destination", &destination, NULL);
-    g_assert(destination);
+    /* destination is NULL if the download failed before one was assigned */
 
     /* filename from uri */
     if (destination) {
@@ -1493,7 +1494,7 @@ static void on_webdownload_finished(WebKitDownload *download, Client *c)
 
     /* get the finished downloads destination uri */
     g_object_get(download, "destination", &destination, NULL);
-    g_assert(destination);
+    /* destination is NULL if the download ended before one was assigned */
 
     /* filename from uri */
     if (destination) {
@@ -1572,7 +1573,7 @@ static WebKitWebView *on_webview_create(WebKitWebView *webview,
 #else
     Client *new = vb_tab_new(c, NULL, TRUE);
 
-    return new->webview;
+    return new ? new->webview : NULL;
 #endif
 }
 
@@ -1871,7 +1872,7 @@ static void on_webview_notify_title(WebKitWebView *webview, GParamSpec *pspec, C
 {
     const char *title = webkit_web_view_get_title(webview);
 
-    if (*title) {
+    if (title && *title) {
         set_title(c, title);
     }
 }
@@ -2618,6 +2619,22 @@ Client *vb_tab_new(Client *related, const char *uri, gboolean active)
 }
 
 /**
+ * Detach the running downloads from the client, so none of their signal
+ * handlers runs on a client that is closed. Forced close cancels them.
+ */
+static void tab_drop_downloads(Client *c)
+{
+    GList *list, *downloads = c->state.downloads;
+
+    c->state.downloads = NULL;
+    for (list = downloads; list; list = list->next) {
+        g_signal_handlers_disconnect_by_data(list->data, c);
+        webkit_download_cancel(list->data);
+    }
+    g_list_free(downloads);
+}
+
+/**
  * Free a client that was detached from the notebook by vb_tab_close(). This
  * runs as idle source, so no stack frame that was still working with the
  * client (key mapping, ex command execution) can touch freed memory.
@@ -2699,6 +2716,8 @@ static void tab_close(Client *c, gboolean force)
     /* Keep the widgets of the tab alive until the client is freed. */
     g_object_ref(c->tab_box);
     hints_cleanup(c);
+
+    tab_drop_downloads(c);
 
     /* The signal handlers must not run on the client after it is closed. */
     g_signal_handlers_disconnect_by_data(c->webview, c);
@@ -3162,6 +3181,7 @@ static gboolean on_scroll(GtkEventControllerScroll *controller, gdouble dx, gdou
 {
     gdouble multiplier;
     char *js;
+    char dx_str[G_ASCII_DTOSTR_BUF_SIZE], dy_str[G_ASCII_DTOSTR_BUF_SIZE];
 
     /* Check if client and webview are valid */
     if (!c || !c->webview) {
@@ -3182,7 +3202,9 @@ static gboolean on_scroll(GtkEventControllerScroll *controller, gdouble dx, gdou
 
     /* Use JavaScript via proxy to scroll with the multiplied deltas */
     /* WebKit's scrollBy() method accepts pixel values */
-    js = g_strdup_printf("window.scrollBy(%f, %f);", dx, dy);
+    g_ascii_dtostr(dx_str, sizeof(dx_str), dx);
+    g_ascii_dtostr(dy_str, sizeof(dy_str), dy);
+    js = g_strdup_printf("window.scrollBy(%s, %s);", dx_str, dy_str);
     ext_proxy_eval_script(c, js, NULL);
     g_free(js);
 

@@ -212,6 +212,7 @@ void setting_init(Client *c)
     /* initialize the shortcuts and set the default shortcuts */
     shortcut_add(c->config.shortcuts, "dl", "https://duckduckgo.com/html/?q=$0");
     shortcut_add(c->config.shortcuts, "dd", "https://duckduckgo.com/?q=$0");
+    g_free(default_download_path);
     shortcut_set_default(c->config.shortcuts, "dl");
 }
 
@@ -222,6 +223,10 @@ VbCmdResult setting_run(Client *c, char *name, const char *param)
     int res, len;
 
     /* determine the type to names last char and param */
+    if (!*name) {
+        return CMD_ERROR | CMD_KEEPINPUT;
+    }
+
     len      = strlen(name);
     modifier = name[len - 1];
     if (modifier == '?') {
@@ -375,7 +380,10 @@ static int setting_set_value(Client *c, Setting *prop, void *value, SettingType 
             break;
 
         default:
-            OVERWRITE_STRING(prop->value.s, newvalue);
+            /* the value may be unchanged, e.g. removing from an empty value */
+            if (newvalue != prop->value.s) {
+                OVERWRITE_STRING(prop->value.s, newvalue);
+            }
             break;
     }
 
@@ -485,7 +493,7 @@ static gboolean prepare_setting_value(Setting *prop, void *value, SettingType ty
         /* make p to point to the same position in the copy */
         p = copy + (p - prop->value.s);
 
-        memmove(p, p + i, 1 + strlen(p + vlen));
+        memmove(p, p + i, 1 + strlen(p + i));
         *newvalue = copy;
         res = TRUE;
     }
@@ -980,10 +988,10 @@ static int webkit_spell_checking_language(Client *c, const char *name, DataType 
 static char* get_default_download_path()
 {
     GString *path;
-    char *home_path;
+    const char *home_path;
     char *dir;
 
-    home_path = getenv("HOME");
+    home_path = g_get_home_dir();
     dir = "/Downloads";
     path = g_string_sized_new(strlen(home_path) + strlen(dir) + 1);
 

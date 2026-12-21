@@ -306,6 +306,7 @@ void map_handle_string(Client *c, const char *str, gboolean use_map)
     int len;
     char *keys = convert_keys(str, strlen(str), &len);
     map_handle_keys(c, (guchar*)keys, len, use_map);
+    g_free(keys);
 }
 
 void map_insert(Client *c, const char *in, const char *mapped, char mode, gboolean remap)
