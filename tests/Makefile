@@ -9,7 +9,11 @@ TEST_PROGS = test-util \
 			 test-util-file \
 			 test-util-completion \
 			 test-shortcut-completion \
-			 test-map
+			 test-map \
+			 test-completion \
+			 test-history \
+			 test-autocmd \
+			 test-util-path
 
 all: $(TEST_PROGS)
 	$(Q)LD_LIBRARY_PATH="$(LD_LIBRARY_PATH):." gtester --verbose $(TEST_PROGS)

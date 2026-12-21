@@ -93,7 +93,7 @@ gboolean autocmd_augroup(Client *c, char *name, gboolean delete)
 
     /* check for group "end" that marks the default group */
     if (!strcmp(name, "end")) {
-        c->autocmd.curgroup = (AuGroup*)c->autocmd.groups->data;
+        c->autocmd.curgroup = (AuGroup*)g_slist_last(c->autocmd.groups)->data;
         return true;
     }
 
@@ -108,7 +108,7 @@ gboolean autocmd_augroup(Client *c, char *name, gboolean delete)
         if (c->autocmd.curgroup == (AuGroup*)item->data) {
             /* if the group to delete is the current - switch the the default
              * group after removing it */
-            c->autocmd.curgroup = (AuGroup*)c->autocmd.groups->data;
+            c->autocmd.curgroup = (AuGroup*)g_slist_last(c->autocmd.groups)->data;
         }
 
         /* now remove the group */

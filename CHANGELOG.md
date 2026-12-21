@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
 ### Fixed
+* Fixed `:augroup end` and deleting the current autocmd group switching to the
+  most recently created group instead of the default one, which could leave a
+  dangling current group after deleting it
 * Fixed shell command injection through the download URL when the external
   `download-command` was used: `%s` is now substituted after the command is
   split; for `sh -c` scripts the URL is passed as positional parameter `$1`
