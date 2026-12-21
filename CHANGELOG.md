@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
 ### Fixed
+* Do not drop characters of the escaped string when exceptions are given to
+  `util_strescape`, pass the excepted characters through unescaped
 * Do not freeze the browser when the web process or the clipboard owner does not
   answer: synchronous script evaluation and clipboard reads give up after a
   timeout, and a tab is not freed while such a wait is running

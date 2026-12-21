@@ -975,7 +975,8 @@ char *util_strescape(const char *source, const char *exceptions)
         if ('\0' == c) {
             goto done;
         }
-        if (exceptions && !strchr(exceptions, c)) {
+        if (exceptions && strchr(exceptions, c)) {
+            g_string_append_c(result, c);
             continue;
         }
         switch (c) {
