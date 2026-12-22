@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   worked around with `GDK_DISABLE=gl,egl,glx,vulkan`, `GSK_RENDERER=cairo` or
   `WEBKIT_DISABLE_DMABUF_RENDERER=1` (#839). `ondemand` is documented as an
   alias of `always`
+* Removed documentation of the environment variables `VIMB_WIN_ID` and
+  `VIMB_XID` for shell commands: they have not been set since the switch to
+  GTK4, which dropped XEmbed support
 * Removed ex command `:tabprevious`, use `:tabprev`
 * Use webkit's built-in user-agent as default for setting `user-agent`
 
