@@ -26,6 +26,7 @@
 #include <src/ext-proxy.h>
 #include <src/main.h>
 #include <src/normal.h>
+#include <src/scripts/scripts.h>
 #include <src/util.h>
 
 /* provide a minimal Vimb struct required by normal.c */
@@ -364,6 +365,18 @@ static void reset_key_state(Client *c)
     g_ptr_array_set_size(calls, 0);
 }
 
+static void free_knob_strings(void)
+{
+    g_free(clipboard_primary);
+    clipboard_primary = NULL;
+    g_free(clipboard_selection);
+    clipboard_selection = NULL;
+    for (guint i = 0; i < (guint)G_N_ELEMENTS(register_values); i++) {
+        g_free(register_values[i]);
+        register_values[i] = NULL;
+    }
+}
+
 static Client *new_client(void)
 {
     Client *c = g_new0(Client, 1);
@@ -373,13 +386,12 @@ static Client *new_client(void)
     c->config.scrollstep         = 40;
     c->config.smooth_scrolling   = FALSE;
     c->config.default_zoom       = 100;
+    c->state.current_register    = 0;
     vb.clients = c;
 
-    /* reset the knobs */
+    /* reset the knobs; strings assigned by tests are freed here */
+    free_knob_strings();
     tab_count           = 1;
-    clipboard_primary   = NULL;
-    clipboard_selection = NULL;
-    memset(register_values, 0, sizeof(register_values));
     sync_variant        = NULL;
     can_go_back         = FALSE;
     can_go_forward      = FALSE;
@@ -408,6 +420,9 @@ static void free_client(Client *c)
     for (guint i = 0; i < MARK_SIZE; i++) {
         g_free(c->state.global_marks[i].uri);
     }
+    for (guint i = 0; i < REG_SIZE; i++) {
+        g_free(c->state.reg[i]);
+    }
     g_free(c->mode);
     g_free(c);
     vb.clients = NULL;
@@ -417,6 +432,7 @@ static void free_client(Client *c)
         g_variant_unref(sync_variant);
         sync_variant = NULL;
     }
+    free_knob_strings();
 }
 
 static VbResult press(Client *c, const char *keys)
@@ -619,6 +635,335 @@ static void test_new_client_starts_clean(void)
     free_client(c);
 }
 
+static void test_ex_prompts(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(press(c, ":"), ==, RESULT_COMPLETE);
+    assert_calls("enter_prompt:c:::1", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "/"), ==, RESULT_COMPLETE);
+    assert_calls("enter_prompt:c:/:1", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "?"), ==, RESULT_COMPLETE);
+    assert_calls("enter_prompt:c:?:1", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "f"), ==, RESULT_COMPLETE);
+    assert_calls("enter_prompt:c:;o:1", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "F"), ==, RESULT_COMPLETE);
+    assert_calls("enter_prompt:c:;t:1", NULL);
+    free_client(c);
+}
+
+static void test_hint_prompts(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(press(c, ";o"), ==, RESULT_COMPLETE);
+    assert_calls("enter_prompt:c:;o:1", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "g;t"), ==, RESULT_COMPLETE);
+    assert_calls("enter_prompt:c:g;t:1", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "\"a;y"), ==, RESULT_COMPLETE);
+    g_assert_cmpint(c->state.current_register, ==, 'a');
+    assert_calls("enter_prompt:c:;y:1", NULL);
+    free_client(c);
+
+    /* hinting without a register does not set one */
+    c = new_client();
+    g_assert_cmpint(c->state.current_register, ==, 0);
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, ";y"), ==, RESULT_COMPLETE);
+    g_assert_cmpint(c->state.current_register, ==, 0);
+    assert_calls("enter_prompt:c:;y:1", NULL);
+    free_client(c);
+}
+
+static void test_tab_switching(void)
+{
+    Client *c = new_client();
+
+    tab_count = 5;
+
+    g_assert_cmpint(press(c, "gt"), ==, RESULT_COMPLETE);
+    assert_calls("tab:next", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "3gt"), ==, RESULT_COMPLETE);
+    assert_calls("tab:goto:2", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gT"), ==, RESULT_COMPLETE);
+    assert_calls("tab:prev", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "g0"), ==, RESULT_COMPLETE);
+    assert_calls("tab:goto:0", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "g$"), ==, RESULT_COMPLETE);
+    assert_calls("tab:goto:4", NULL);
+    free_client(c);
+}
+
+static void test_g_commands(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(press(c, "gg"), ==, RESULT_COMPLETE);
+    assert_calls("js:vbscroll('g',40,0,0);", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gh"), ==, RESULT_COMPLETE);
+    assert_calls("load::current", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gH"), ==, RESULT_COMPLETE);
+    assert_calls("load::tab", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gi"), ==, RESULT_COMPLETE);
+    assert_calls("focus_input", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gx"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+    free_client(c);
+}
+
+static void test_go_up_uri(void)
+{
+    Client *c = new_client();
+
+    c->state.uri = "http://a.org/b/c/d";
+
+    g_assert_cmpint(press(c, "gu"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://a.org/b/c/:current", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "2gu"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://a.org/b/:current", NULL);
+
+    /* the real function errors when the count exceeds the path segments */
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "9gu"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gU"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://a.org/:current", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    c->state.uri = "http://a.org/b/c/";
+    g_assert_cmpint(press(c, "gu"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://a.org/b/:current", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    c->state.uri = "http://a.org";
+    g_assert_cmpint(press(c, "gu"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    c->state.uri = "";
+    g_assert_cmpint(press(c, "gu"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    c->state.uri = NULL;
+    g_assert_cmpint(press(c, "gu"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+    free_client(c);
+}
+
+static char *increment_call(int count)
+{
+    char *js = g_strdup_printf(JS_INCREMENT_URI_NUMBER, count);
+    char *call = g_strdup_printf("js:%s", js);
+
+    g_free(js);
+    return call;
+}
+
+static void test_increment_decrement(void)
+{
+    Client *c = new_client();
+    char *expected;
+
+    expected = increment_call(3);
+    g_assert_cmpint(press(c, "3\x01"), ==, RESULT_COMPLETE);
+    assert_calls(expected, NULL);
+    g_free(expected);
+
+    g_ptr_array_set_size(calls, 0);
+    expected = increment_call(1);
+    g_assert_cmpint(press(c, "\x01"), ==, RESULT_COMPLETE);
+    assert_calls(expected, NULL);
+    g_free(expected);
+
+    g_ptr_array_set_size(calls, 0);
+    expected = increment_call(-2);
+    g_assert_cmpint(press(c, "2\x18"), ==, RESULT_COMPLETE);
+    assert_calls(expected, NULL);
+    g_free(expected);
+    free_client(c);
+}
+
+static void test_input_open(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(press(c, "o"), ==, RESULT_COMPLETE);
+    assert_calls("echo::open ", "enter_prompt:c:::0", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "t"), ==, RESULT_COMPLETE);
+    assert_calls("echo::tabopen ", "enter_prompt:c:::0", NULL);
+
+    c->state.uri = "http://x/";
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "O"), ==, RESULT_COMPLETE);
+    assert_calls("echo::open http://x/", "enter_prompt:c:::0", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "T"), ==, RESULT_COMPLETE);
+    assert_calls("echo::tabopen http://x/", "enter_prompt:c:::0", NULL);
+    free_client(c);
+}
+
+static void test_scrolling(void)
+{
+    Client *c = new_client();
+    const int keys[] = {
+        'j', 'k', 'h', 'l', 'G', '$', '0',
+        CTRL('B'), CTRL('D'), CTRL('F'), CTRL('U')
+    };
+    char *expected;
+
+    for (guint i = 0; i < G_N_ELEMENTS(keys); i++) {
+        expected = g_strdup_printf("js:vbscroll('%c',40,0,0);", keys[i]);
+
+        g_ptr_array_set_size(calls, 0);
+        g_assert_cmpint(normal_keypress(c, keys[i]), ==, RESULT_COMPLETE);
+        assert_calls(expected, NULL);
+        g_free(expected);
+    }
+
+    expected = g_strdup_printf("js:vbscroll('%c',40,0,1);", 'j');
+    c->config.smooth_scrolling = TRUE;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(normal_keypress(c, 'j'), ==, RESULT_COMPLETE);
+    assert_calls(expected, NULL);
+    g_free(expected);
+    free_client(c);
+}
+
+static void test_search(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(press(c, "3n"), ==, RESULT_COMPLETE);
+    assert_calls("search:3:(null):0", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "2N"), ==, RESULT_COMPLETE);
+    assert_calls("search:-2:(null):0", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "n"), ==, RESULT_COMPLETE);
+    assert_calls("search:1:(null):0", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "N"), ==, RESULT_COMPLETE);
+    assert_calls("search:-1:(null):0", NULL);
+    free_client(c);
+}
+
+static void test_search_selection(void)
+{
+    Client *c = new_client();
+
+    clipboard_primary = g_strdup("foo");
+
+    g_assert_cmpint(press(c, "*"), ==, RESULT_COMPLETE);
+    assert_calls("copy", "search:1:foo:1", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "#"), ==, RESULT_COMPLETE);
+    assert_calls("copy", "search:-1:foo:1", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "2*"), ==, RESULT_COMPLETE);
+    assert_calls("copy", "search:2:foo:1", NULL);
+
+    g_clear_pointer(&clipboard_primary, g_free);
+    clipboard_selection = NULL;
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "*"), ==, RESULT_ERROR);
+    assert_calls("copy", NULL);
+    free_client(c);
+}
+
+static void test_quit_queue_yank(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(press(c, "\x11"), ==, RESULT_COMPLETE);
+    assert_calls("quit:0", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "\x10"), ==, RESULT_COMPLETE);
+    assert_calls("queue:pop", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "y"), ==, RESULT_COMPLETE);
+    assert_calls("yank:uri:-", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "Y"), ==, RESULT_COMPLETE);
+    assert_calls("yank:selection:-", NULL);
+
+    yank_result = FALSE;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "y"), ==, RESULT_ERROR);
+    assert_calls("yank:uri:-", NULL);
+    free_client(c);
+}
+
+static void test_fire(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(press(c, "\r"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+
+    c->state.search.active = TRUE;
+    g_assert_cmpint(press(c, "\r"), ==, RESULT_COMPLETE);
+    assert_calls("js:getSelection().anchorNode.parentNode.click();", NULL);
+    free_client(c);
+}
+
+static void test_prevnext(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(press(c, "[["), ==, RESULT_COMPLETE);
+    assert_calls(NULL);
+
+    g_assert_cmpint(press(c, "]]"), ==, RESULT_COMPLETE);
+    assert_calls(NULL);
+    free_client(c);
+}
+
 int main(int argc, char *argv[])
 {
     g_test_init(&argc, &argv, NULL);
@@ -633,6 +978,19 @@ int main(int argc, char *argv[])
     g_test_add_func("/test-normal/mode/enter-leave", test_mode_enter_leave);
     g_test_add_func("/test-normal/mode/passthrough", test_passthrough);
     g_test_add_func("/test-normal/fixture/clean-start", test_new_client_starts_clean);
+    g_test_add_func("/test-normal/prompt/ex", test_ex_prompts);
+    g_test_add_func("/test-normal/prompt/hint", test_hint_prompts);
+    g_test_add_func("/test-normal/tab/switching", test_tab_switching);
+    g_test_add_func("/test-normal/g/commands", test_g_commands);
+    g_test_add_func("/test-normal/g/go-up-uri", test_go_up_uri);
+    g_test_add_func("/test-normal/increment/decrement", test_increment_decrement);
+    g_test_add_func("/test-normal/open/input", test_input_open);
+    g_test_add_func("/test-normal/scroll/keys", test_scrolling);
+    g_test_add_func("/test-normal/search/next-prev", test_search);
+    g_test_add_func("/test-normal/search/selection", test_search_selection);
+    g_test_add_func("/test-normal/quit-queue-yank", test_quit_queue_yank);
+    g_test_add_func("/test-normal/fire/search-active", test_fire);
+    g_test_add_func("/test-normal/prevnext/links", test_prevnext);
 
     return g_test_run();
 }
