@@ -343,6 +343,27 @@ static void assert_calls(const char *first, ...)
     g_assert_cmpuint(calls->len, ==, i);
 }
 
+/*
+ * normal.c keeps the parsed key sequence (count, pending keys, register) in
+ * a file-scope static that survives the client fixture. Drain it so a test
+ * that ends in the middle of a sequence cannot leak into the next test: 'x'
+ * completes any pending phase within two steps (PHASE_KEY2, PHASE_KEY3 and
+ * PHASE_REG each consume one key, and '"' + 'x' accepts the register before
+ * returning to PHASE_START), and the next 'x' then completes and resets the
+ * parser. Drop the calls and the processed flag the drain produced.
+ */
+static void reset_key_state(Client *c)
+{
+    VbResult res = RESULT_MORE;
+
+    for (guint n = 0; res == RESULT_MORE; n++) {
+        g_assert_cmpuint(n, <, 4);
+        res = normal_keypress(c, 'x');
+    }
+    c->state.processed_key = FALSE;
+    g_ptr_array_set_size(calls, 0);
+}
+
 static Client *new_client(void)
 {
     Client *c = g_new0(Client, 1);
@@ -372,6 +393,8 @@ static Client *new_client(void)
     view_source_callback  = NULL;
     view_source_user_data = NULL;
 
+    /* normal.c keeps the key sequence in a static - start every test clean */
+    reset_key_state(c);
     g_ptr_array_set_size(calls, 0);
 
     return c;
@@ -581,6 +604,21 @@ static void test_passthrough(void)
     free_client(c);
 }
 
+static void test_new_client_starts_clean(void)
+{
+    Client *c = new_client();
+
+    /* leave the parser in the middle of a g; hint sequence */
+    g_assert_cmpint(press(c, "g;"), ==, RESULT_MORE);
+    free_client(c);
+
+    /* the next fixture drains the static state, so j runs right away */
+    c = new_client();
+    g_assert_cmpint(press(c, "j"), ==, RESULT_COMPLETE);
+    assert_calls("js:vbscroll('j',40,0,0);", NULL);
+    free_client(c);
+}
+
 int main(int argc, char *argv[])
 {
     g_test_init(&argc, &argv, NULL);
@@ -594,6 +632,7 @@ int main(int argc, char *argv[])
     g_test_add_func("/test-normal/key/incomplete-kept", test_incomplete_input_kept);
     g_test_add_func("/test-normal/mode/enter-leave", test_mode_enter_leave);
     g_test_add_func("/test-normal/mode/passthrough", test_passthrough);
+    g_test_add_func("/test-normal/fixture/clean-start", test_new_client_starts_clean);
 
     return g_test_run();
 }
