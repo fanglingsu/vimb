@@ -1270,6 +1270,7 @@ static void test_view_source(void)
     callback1 = view_source_callback;
     user_data1 = view_source_user_data;
     g_assert_true(user_data1 == (gpointer)request1);
+    weak1 = request1;
     g_object_add_weak_pointer(request1, &weak1);
 
     /* a second request clears the client of the still pending first one */
@@ -1282,6 +1283,7 @@ static void test_view_source(void)
     callback2 = view_source_callback;
     user_data2 = view_source_user_data;
     g_assert_true(user_data2 == (gpointer)request2);
+    weak2 = request2;
     g_object_add_weak_pointer(request2, &weak2);
 
     /* the callback of the replaced request spawns nothing */
