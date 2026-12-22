@@ -1019,12 +1019,6 @@ The following environment variables are set for called shell commands.
 **VIMB\_PID**
 : Contains the pid of the running Vimb instance.
 
-**VIMB\_WIN\_ID**
-: Holds the X-Window id of the Vimb window.
-
-**VIMB\_XID**
-: Holds the X-Window id of the Vimb window.
-
 **:sh\[ellcmd\]! cmd**
 : Like :sh\[ellcmd\] but asynchronous.
 
