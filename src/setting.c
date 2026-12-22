@@ -1,7 +1,7 @@
 /**
  * vimb - a webkit based vim like browser.
  *
- * Copyright (C) 2012-2018 Daniel Carl
+ * Copyright (C) 2012-2026 Daniel Carl
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -41,11 +41,6 @@ typedef enum {
     SETTING_TOGGLE,     /* :set option! */
     SETTING_RESET       /* :set option& */
 } SettingType;
-
-enum {
-    FLAG_LIST  = (1<<1),    /* setting contains a ',' separated list of values */
-    FLAG_NODUP = (1<<2),    /* don't allow duplicate strings within list values */
-};
 
 static int setting_set_value(Client *c, Setting *prop, void *value, SettingType type);
 static gboolean prepare_setting_value(Setting *prop, void *value, SettingType type, void **newvalue);
@@ -507,7 +502,7 @@ static gboolean prepare_setting_value(Setting *prop, void *value, SettingType ty
 
         /* do not add the value if it already exists */
         if ((type == SETTING_APPEND || type == SETTING_PREPEND) && *p) {
-            *newvalue = value;
+            *newvalue = prop->value.s;
             return res;
         }
     }

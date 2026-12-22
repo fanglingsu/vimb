@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Fixed
 * The hint labels and the hinted elements are styled. The hint style sheet was
   injected with author level, which WebKitGTK does not apply (#125)
+* Appending or prepending a value that is already in a list setting without
+  duplicates (like `spell-checking-languages`) no longer replaces the whole
+  list by that value
 
 ## [4.1.0]
 
