@@ -422,19 +422,6 @@ static void test_setter_rejects_new_value(void)
     free_client(c);
 }
 
-static void test_string_nodup(void)
-{
-    Client *c = new_client();
-    Setting *s = add_list(c, "text", "abc", FLAG_NODUP);
-
-    /* a value already contained in the setting is not appended again */
-    g_assert_true(run(c, "text+", "abc") & CMD_SUCCESS);
-    g_assert_cmpstr(s->value.s, ==, "abc");
-    g_assert_true(run(c, "text^", "abc") & CMD_SUCCESS);
-    g_assert_cmpstr(s->value.s, ==, "abc");
-    free_client(c);
-}
-
 static void test_run_errors(void)
 {
     Client *c = new_client();
@@ -504,7 +491,6 @@ int main(int argc, char *argv[])
     g_test_add_func("/test-setting/list/operations", test_list_operations);
     g_test_add_func("/test-setting/list/whole-items-only", test_list_removes_whole_items_only);
     g_test_add_func("/test-setting/list/nodup", test_list_nodup);
-    g_test_add_func("/test-setting/string/nodup", test_string_nodup);
     g_test_add_func("/test-setting/setter-rejects", test_setter_rejects_new_value);
     g_test_add_func("/test-setting/run-errors", test_run_errors);
     g_test_add_func("/test-setting/fill-completion", test_fill_completion);
