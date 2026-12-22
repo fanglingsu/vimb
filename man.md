@@ -59,12 +59,6 @@ Mandatory arguments to long options are mandatory for short options too.
 : Use custom configuration given as *FILE*.
     This will also be applied on new spawned instances.
 
-**-e, \-\-embed WINID**
-: **\[DEPRECATED - GTK4 removed XEmbed support\]**  
-    This option is no longer functional.
-    GTK4 removed GtkPlug/GtkSocket XEmbed support.
-    For tabbed integration alternatives, see the project documentation.
-
 **-i, \-\-incognito**
 : Start an instance with user data read-only (see *FILES* section).
 
