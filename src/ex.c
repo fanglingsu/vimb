@@ -644,6 +644,9 @@ static gboolean parse(Client *c, const char **input, ExArg *arg, gboolean *nohis
     /* parse the bang if this is allowed */
     if (arg->flags & EX_FLAG_BANG) {
         parse_bang(input, arg);
+    } else if (**input == '!') {
+        vb_echo(c, MSG_ERROR, TRUE, "No ! allowed after %s", arg->name);
+        return FALSE;
     }
 
     /* parse the lhs if this is available */

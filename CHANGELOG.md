@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Changed
 * The `--cmd` option commands are now run for every tab, not only the first one
   (#124)
+* Ex commands that take no bang, like `:nmap!`, now fail with the error `No !
+  allowed after nmap` instead of taking the `!` as the first argument
+* The `:register` list no longer shows the upper case registers `A-Z`, which
+  never held anything. Writing to `"A` still appends to register `a`, and
+  reading `"A` (like `"Ap`) now returns the content of `a` instead of nothing
 
 ### Removed
 * Removed the `-e, --embed` commandline option and the `FEATURE_NO_XEMBED`
@@ -28,9 +33,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   parsed a window id that was never used
 
 ### Fixed
-* The `:register` list no longer shows unused upper case registers. Upper case
-  registers (`"Ayy`) still append to the lower case one, and reading `"A`
-  returns its content
 * Reading a register with an empty name no longer reads past the register list
 * The hint labels and the hinted elements are styled. The hint style sheet was
   injected with author level, which WebKitGTK does not apply (#125)
