@@ -1,0 +1,509 @@
+#!/usr/bin/env python3
+"""Maintain the generated parts of the vimb GitHub pages site.
+
+Usage:
+    bin/update-site man [REF]        regenerate man.md from doc/vimb.1 of REF
+    bin/update-site man --file PATH  regenerate man.md from a local groff file
+
+REF is any git revision that contains doc/vimb.1. It defaults to
+origin/master, falling back to master. Run `git fetch` first to pick up
+recent changes. index.md and the other pages are not touched.
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+SITE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MAN_PAGE = "doc/vimb.1"
+
+FRONT_MATTER = """---
+title:  Vimb - manual page
+layout: default
+meta:   manual page of vimb
+nav_sort: 2
+nav_title: man
+---
+"""
+
+# Characters kramdown would interpret inside running text.
+MD_SPECIAL = re.compile(r"""([\\*_`<>\[\]{}#|~])""")
+# kramdown would turn plain quotes into typographic ones, which is wrong for
+# commands people copy; entities stay literal.
+QUOTES = {'"': "&quot;", "'": "&#39;"}
+
+NAMED_CHARS = {
+    "dq": '"', "aq": "'", "em": "\u2014", "en": "\u2013", "bu": "\u2022",
+    "lq": "\u201c", "rq": "\u201d", "oq": "\u2018", "cq": "\u2019",
+    "co": "\u00a9", "rg": "\u00ae", "ha": "^", "ti": "~", "rs": "\\",
+}
+
+# Anchors of the former hand-written page that differ from the heading text;
+# external links (index.md) point at them.
+ANCHOR_ALIASES = {
+    "Automatic commands": "Autocmd",
+    "NORMAL MODE COMMANDS": "NORMAL_MODE",
+    "COMMAND MODE COMMANDS": "COMMAND_MODE",
+    "INPUT MODE COMMANDS": "INPUT_MODE",
+}
+
+# Macros that print their arguments with alternating fonts (no spaces).
+ALTERNATING = {
+    "BI": "BI", "BR": "BR", "IB": "IB", "IR": "IR", "RB": "RB", "RI": "RI",
+}
+
+
+def warn(msg):
+    sys.stderr.write("update-site: warning: %s\n" % msg)
+
+
+def split_args(s):
+    """Split macro arguments the way troff does (double quotes group)."""
+    args = []
+    i, n = 0, len(s)
+    while i < n:
+        while i < n and s[i] in " \t":
+            i += 1
+        if i >= n:
+            break
+        buf = []
+        if s[i] == '"':
+            i += 1
+            while i < n:
+                if s[i] == '"':
+                    if i + 1 < n and s[i + 1] == '"':
+                        buf.append('"')
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                buf.append(s[i])
+                i += 1
+        else:
+            while i < n and s[i] not in " \t":
+                buf.append(s[i])
+                i += 1
+        args.append("".join(buf))
+    return args
+
+
+def roff_runs(text):
+    """Translate roff escapes. Returns [(font, text)] with font in R/B/I."""
+    runs = []
+    font, prev = "R", "R"
+    buf = []
+
+    def flush():
+        if buf:
+            runs.append((font, "".join(buf)))
+            del buf[:]
+
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c != "\\" or i + 1 >= n:
+            buf.append(c)
+            i += 1
+            continue
+        i += 1
+        c = text[i]
+        if c == "f":
+            flush()
+            i += 1
+            name = text[i] if i < n else "R"
+            i += 1
+            if name == "(" or name == "[":
+                warn("unsupported font escape in: %s" % text)
+                continue
+            new = {"B": "B", "I": "I", "R": "R", "P": prev}.get(name, "R")
+            prev, font = font, new
+        elif c == "(":
+            name = text[i + 1:i + 3]
+            if name in NAMED_CHARS:
+                buf.append(NAMED_CHARS[name])
+            else:
+                warn("unknown character \\(%s" % name)
+            i += 3
+        elif c == "e" or c == "\\":
+            buf.append("\\")
+            i += 1
+        elif c in "-":
+            buf.append("-")
+            i += 1
+        elif c in "& |^":
+            if c == " ":
+                buf.append(" ")
+            i += 1
+        elif c == "'" or c == "`":
+            buf.append(c)
+            i += 1
+        else:
+            if c.isalnum():
+                warn("unknown escape \\%s" % c)
+            buf.append(c)
+            i += 1
+    flush()
+    return runs
+
+
+def escape_md(s):
+    s = MD_SPECIAL.sub(r"\\\1", s)
+    s = re.sub(r"""["']""", lambda m: QUOTES[m.group(0)], s)
+    s = re.sub(r"-{2,}", lambda m: "\\-" * len(m.group(0)), s)
+    s = s.replace("...", "..\\.")
+    return s
+
+
+def escape_line_start(s):
+    if re.match(r"[-+:=]", s):
+        return "\\" + s
+    return re.sub(r"^(\d+)\.", r"\1\\.", s)
+
+
+CODE_QUOTE = re.compile(r"`([^`']+)'")
+
+
+def merge_adjacent(runs):
+    """Fold directly adjacent bold/italic runs into one, as nested emphasis
+    (`***`) is ambiguous in kramdown. Bold wins."""
+    merged = []
+    for font, run in runs:
+        if merged and font != "R" and merged[-1][0] != "R":
+            prev_font, prev_run = merged[-1]
+            font = "B" if "B" in (prev_font, font) else "I"
+            merged[-1] = (font, prev_run + run)
+        else:
+            merged.append((font, run))
+    return merged
+
+
+def roman_to_markdown(run):
+    """Plain text; groff style `quoted' strings become code spans."""
+    out = []
+    pos = 0
+    for m in CODE_QUOTE.finditer(run):
+        out.append(escape_md(run[pos:m.start()]))
+        out.append("`" + m.group(1) + "`")
+        pos = m.end()
+    out.append(escape_md(run[pos:]))
+    return "".join(out)
+
+
+def to_markdown(text):
+    """Convert one roff text fragment to kramdown inline markup."""
+    out = []
+    for font, run in merge_adjacent(roff_runs(text)):
+        if font == "R":
+            out.append(roman_to_markdown(run))
+            continue
+        if not run.strip():
+            out.append(escape_md(run))
+            continue
+        core = run.strip()
+        lead = run[:len(run) - len(run.lstrip())]
+        trail = run[len(run.rstrip()):]
+        mark = "**" if font == "B" else "*"
+        out.append(lead + mark + escape_md(core) + mark + trail)
+    return escape_line_start("".join(out).strip())
+
+
+def to_plain(text):
+    """Convert one roff text fragment for use inside a code block."""
+    return "".join(run for _, run in roff_runs(text))
+
+
+def macro_text(name, args):
+    """Return the roff text printed by a font macro, or None."""
+    if name in ("B", "I"):
+        return "\\f%s%s\\fP" % (name, " ".join(args))
+    if name in ALTERNATING:
+        fonts = ALTERNATING[name]
+        return "".join(
+            "\\f%s%s\\fP" % (fonts[i % 2], a) for i, a in enumerate(args)
+        )
+    if name == "OP":
+        key = args[0] if args else ""
+        val = " " + args[1] if len(args) > 1 else ""
+        return "[\\fB%s\\fP\\fI%s\\fP]" % (key, val)
+    return None
+
+
+def join_continuations(lines):
+    """A trailing single backslash joins a line with the next one."""
+    pending = ""
+    for raw in lines:
+        line = pending + raw
+        m = re.search(r"\\+$", line)
+        if m and len(m.group(0)) % 2 == 1:
+            pending = line[:-1]
+            continue
+        pending = ""
+        yield line
+    if pending:
+        yield pending
+
+
+class Frame(object):
+    """Indentation level of nested .RS blocks."""
+
+    def __init__(self, indent):
+        self.indent = indent
+        self.mode = None        # None, "dd" or "li" once a body is running
+        self.pending = None     # ("dd", index of term line) or ("li",)
+        self.newpara = False
+
+
+class Converter(object):
+    def __init__(self):
+        self.out = []
+        self.frames = [Frame(0)]
+        self.anchors = set()
+        self.in_ex = False
+        self.ex_lines = []
+        self.expect_tag = None  # "TP" while the next line is a tag
+
+    # -- output helpers -------------------------------------------------
+    @property
+    def frame(self):
+        return self.frames[-1]
+
+    def blank(self):
+        if self.out and self.out[-1] != "":
+            self.out.append("")
+
+    def body_pad(self, frame):
+        pad = " " * frame.indent
+        if frame.mode == "dd":
+            return pad + "    "
+        if frame.mode == "li":
+            return pad + "  "
+        return pad
+
+    def finish_pending(self, frame):
+        """A term without any body: leave it as a plain paragraph."""
+        frame.pending = None
+
+    def text(self, md):
+        f = self.frame
+        pad = " " * f.indent
+        if f.pending:
+            if f.pending[0] == "dd":
+                self.out.append(pad + ": " + md)
+                f.mode = "dd"
+            else:
+                self.out.append(pad + "- " + md)
+                f.mode = "li"
+            f.pending = None
+        else:
+            self.out.append(self.body_pad(f) + md)
+        f.newpara = False
+
+    def paragraph_break(self):
+        f = self.frame
+        if f.pending:
+            return
+        self.blank()
+        f.newpara = True
+
+    def term(self, md, bullet=False):
+        f = self.frame
+        self.finish_pending(f)
+        f.mode = None
+        pad = " " * f.indent
+        if bullet:
+            f.pending = ("li",)
+            # tight bullet lists: no blank line between consecutive items
+            if not (self.out and self.out[-1].lstrip().startswith("- ")):
+                self.blank()
+        else:
+            self.blank()
+            self.out.append(pad + md)
+            f.pending = ("dd", len(self.out) - 1)
+        f.newpara = False
+
+    def heading(self, level, title):
+        self.frames = [Frame(0)]
+        self.blank()
+        self.out.append("#" * level + " " + title)
+        anchor = ANCHOR_ALIASES.get(
+            title, re.sub(r"\W+", "_", title).strip("_"))
+        base, n = anchor, 1
+        while anchor in self.anchors:
+            n += 1
+            anchor = "%s_%d" % (base, n)
+        self.anchors.add(anchor)
+        self.out.append("{:#%s}" % anchor)
+        self.out.append("")
+
+    def code_block(self, lines):
+        f = self.frame
+        self.finish_pending(f)
+        self.blank()
+        pad = self.body_pad(f)
+        self.out.append(pad + "```")
+        for ln in lines:
+            self.out.append((pad + ln).rstrip())
+        self.out.append(pad + "```")
+        self.out.append("")
+        f.newpara = True
+
+    def push(self):
+        f = self.frame
+        self.finish_pending(f)
+        if f.mode == "dd":
+            indent = f.indent + 4
+        elif f.mode == "li":
+            indent = f.indent + 2
+        else:
+            indent = f.indent
+        self.blank()
+        self.frames.append(Frame(indent))
+
+    def pop(self):
+        if len(self.frames) > 1:
+            self.finish_pending(self.frame)
+            self.frames.pop()
+        self.blank()
+        self.frame.newpara = True
+
+    # -- input ----------------------------------------------------------
+    def convert(self, lines):
+        for line in join_continuations(lines):
+            if self.in_ex:
+                if re.match(r"\.EE\b", line):
+                    self.in_ex = False
+                    self.code_block(self.ex_lines)
+                    self.ex_lines = []
+                else:
+                    self.ex_lines.append(to_plain(line))
+                continue
+            if line.startswith(".\\\"") or line == ".":
+                continue
+            if line.startswith(".") or line.startswith("'"):
+                self.macro(line)
+            elif line.strip() == "":
+                self.paragraph_break()
+            else:
+                self.plain_line(line)
+        while len(self.frames) > 1:
+            self.pop()
+        self.finish_pending(self.frame)
+
+    def plain_line(self, line):
+        if self.expect_tag:
+            self.expect_tag = None
+            self.term(to_markdown(line))
+        else:
+            self.text(to_markdown(line))
+
+    def macro(self, line):
+        m = re.match(r"\.\s*(\S+)\s*(.*)$", line)
+        name, rest = m.group(1), m.group(2)
+        args = split_args(rest)
+        printed = macro_text(name, args)
+        if printed is not None:
+            md = to_markdown(printed)
+            if self.expect_tag:
+                self.expect_tag = None
+                self.term(md)
+            else:
+                self.text(md)
+            return
+        if name == "SH":
+            self.heading(2, " ".join(args))
+        elif name == "SS":
+            self.heading(3, " ".join(args))
+        elif name == "TP":
+            self.expect_tag = "TP"
+            self.finish_pending(self.frame)
+        elif name == "IP":
+            self.expect_tag = None
+            tag = args[0] if args else ""
+            if re.match(r"^(\\\(bu|-|\*)$", tag):
+                self.term("", bullet=True)
+            elif tag:
+                self.term(to_markdown(tag))
+            else:
+                self.paragraph_break()
+        elif name in ("P", "PP", "LP", "sp"):
+            self.paragraph_break()
+        elif name == "br":
+            if self.out and self.out[-1] and not self.frame.pending:
+                self.out[-1] += "  "
+        elif name == "RS":
+            self.push()
+        elif name == "RE":
+            self.pop()
+        elif name == "EX":
+            self.in_ex = True
+        elif name in ("PD", "TH", "EE"):
+            pass
+        else:
+            warn("ignoring unknown macro: %s" % line)
+
+
+def read_manpage(ref, path):
+    if path:
+        with open(path) as fh:
+            return fh.read(), path
+    refs = [ref] if ref else ["origin/master", "master"]
+    for r in refs:
+        p = subprocess.run(
+            ["git", "show", "%s:%s" % (r, MAN_PAGE)],
+            cwd=SITE_ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            universal_newlines=True,
+        )
+        if p.returncode == 0:
+            return p.stdout, r
+    sys.exit("update-site: cannot read %s from %s" % (MAN_PAGE, " or ".join(refs)))
+
+
+def project_version(ref):
+    if not ref or os.path.exists(ref):
+        return None
+    p = subprocess.run(
+        ["git", "show", "%s:Makefile" % ref], cwd=SITE_ROOT,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,
+    )
+    m = re.search(r"^version\s*=\s*(\S+)", p.stdout, re.M)
+    return m.group(1) if m else None
+
+
+def cmd_man(argv):
+    ref, path = None, None
+    if argv[:1] == ["--file"] and len(argv) == 2:
+        path = argv[1]
+    elif len(argv) == 1:
+        ref = argv[0]
+    elif argv:
+        sys.exit(__doc__)
+    source, origin = read_manpage(ref, path)
+
+    conv = Converter()
+    conv.convert(source.splitlines())
+
+    version = project_version(origin)
+    head = [FRONT_MATTER.rstrip("\n"),
+            "<!-- Generated by bin/update-site from %s:%s. Do not edit. -->"
+            % (origin, MAN_PAGE),
+            "",
+            "# vimb - manual page"]
+    if version:
+        head += ["", "Manual of vimb %s." % version]
+    head += ["", "* toc", "{:toc}", ""]
+    body = "\n".join(conv.out).strip("\n")
+    target = os.path.join(SITE_ROOT, "man.md")
+    with open(target, "w") as fh:
+        fh.write("\n".join(head) + "\n" + body + "\n")
+    print("wrote %s from %s:%s" % (target, origin, MAN_PAGE))
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] != "man":
+        sys.exit(__doc__)
+    cmd_man(sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()

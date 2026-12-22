@@ -25,4 +25,4 @@ compress_html:
   profile: false
   startings: []
   blanklines: false
-exclude: [README.md]
+exclude: [README.md, bin]
