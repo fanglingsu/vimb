@@ -103,6 +103,57 @@ static void bridge_frame_free(gpointer data)
     g_free(f);
 }
 
+static gboolean bridge_frame_live(BridgeFrame *f)
+{
+    JSCContext *ctx;
+
+    if (!f->frame || webkit_frame_is_main_frame(f->frame)) {
+        return FALSE;
+    }
+    ctx = webkit_frame_get_js_context_for_script_world(f->frame, bridge.world);
+    if (!ctx) {
+        return FALSE;
+    }
+    g_object_unref(ctx);
+
+    return TRUE;
+}
+
+/* Evicts the least recently used frame that is no longer live and never evicts a main frame. */
+static void bridge_evict_frame(void)
+{
+    GList *link;
+    BridgeFrame *candidate, *victim = NULL;
+    guint64 victim_id;
+
+    if (g_queue_get_length(&bridge.order) <= MAX_FRAMES) {
+        return;
+    }
+    for (link = bridge.order.head; link; link = link->next) {
+        candidate = link->data;
+        if (!bridge_frame_live(candidate)) {
+            victim = candidate;
+            break;
+        }
+    }
+    if (!victim) {
+        for (link = bridge.order.head; link; link = link->next) {
+            candidate = link->data;
+            if (candidate->frame && !webkit_frame_is_main_frame(candidate->frame)) {
+                victim = candidate;
+                break;
+            }
+        }
+    }
+    if (!victim) {
+        return;
+    }
+    victim_id = victim->id;
+    bridge_unbind_children(victim_id);
+    g_queue_remove(&bridge.order, victim);
+    g_hash_table_remove(bridge.frames, &victim_id);
+}
+
 static gboolean bridge_related(guint64 a, guint64 b)
 {
     BridgeFrame *fa = bridge_frame(a), *fb = bridge_frame(b);
@@ -297,20 +348,15 @@ static void on_window_object_cleared(WebKitScriptWorld *world, WebKitWebPage *pa
         }
         f->parent = 0;
         bridge_unbind_children(id);
+        g_queue_remove(&bridge.order, f);
+        g_queue_push_tail(&bridge.order, f);
     } else {
         f        = g_new0(BridgeFrame, 1);
         f->id    = id;
         f->frame = g_object_ref(frame);
         g_hash_table_insert(bridge.frames, &f->id, f);
         g_queue_push_tail(&bridge.order, f);
-
-        while (g_queue_get_length(&bridge.order) > MAX_FRAMES) {
-            BridgeFrame *old = g_queue_pop_head(&bridge.order);
-            guint64 old_id = old->id;
-
-            bridge_unbind_children(old_id);
-            g_hash_table_remove(bridge.frames, &old_id);
-        }
+        bridge_evict_frame();
     }
 
     ctx = webkit_frame_get_js_context_for_script_world(frame, world);
