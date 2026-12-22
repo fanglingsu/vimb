@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Appending or prepending a value that is already in a list setting without
   duplicates (like `spell-checking-languages`) no longer replaces the whole
   list by that value
+* The `''` and `m'` mark commands work again: `''` jumps back to the position
+  before the last jump and `m'` stores the current position there
 
 ## [4.1.0]
 
