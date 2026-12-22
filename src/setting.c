@@ -37,7 +37,8 @@ typedef enum {
     SETTING_PREPEND,    /* :set option^=value */
     SETTING_REMOVE,     /* :set option-=value */
     SETTING_GET,        /* :set option? */
-    SETTING_TOGGLE      /* :set option! */
+    SETTING_TOGGLE,     /* :set option! */
+    SETTING_RESET       /* :set option& */
 } SettingType;
 
 enum {
@@ -50,6 +51,7 @@ static gboolean prepare_setting_value(Setting *prop, void *value, SettingType ty
 static gboolean setting_add(Client *c, const char *name, DataType type, void *value,
     SettingFunction setter, int flags, void *data);
 static void setting_print(Client *c, Setting *s);
+static void setting_store_init(Setting *s);
 static void setting_free(Setting *s);
 
 static int cookie_accept(Client *c, const char *name, DataType type, void *value, void *data);
@@ -244,6 +246,9 @@ VbCmdResult setting_run(Client *c, char *name, const char *param)
     } else if (modifier == '!') {
         name[len - 1] = '\0';
         type          = SETTING_TOGGLE;
+    } else if (modifier == '&') {
+        name[len - 1] = '\0';
+        type          = SETTING_RESET;
     } else if (!param) {
         type = SETTING_GET;
     }
@@ -271,6 +276,25 @@ VbCmdResult setting_run(Client *c, char *name, const char *param)
         setting_print(c, s);
 
         /* make sure the new value set by the toggle keep visible */
+        res |= CMD_KEEPINPUT;
+    } else if (type == SETTING_RESET) {
+        /* restore the value the setting had after config file and --cmd */
+        switch (s->type) {
+            case TYPE_BOOLEAN:
+                res = setting_set_value(c, s, &s->init.b, SETTING_SET);
+                break;
+
+            case TYPE_INTEGER:
+                res = setting_set_value(c, s, &s->init.i, SETTING_SET);
+                break;
+
+            default:
+                res = setting_set_value(c, s, s->init.s, SETTING_SET);
+                break;
+        }
+        setting_print(c, s);
+
+        /* make sure the new value set by the reset keep visible */
         res |= CMD_KEEPINPUT;
     } else {
         if (!param) {
@@ -346,6 +370,21 @@ void setting_cleanup(Client *c)
     if (c->config.settings) {
         g_hash_table_destroy(c->config.settings);
         c->config.settings = NULL;
+    }
+}
+
+/**
+ * Remember the current values of all settings as the values to restore by
+ * ':set name&'. Called after the config file and --cmd are processed.
+ */
+void setting_snapshot_init(Client *c)
+{
+    GHashTableIter iter;
+    gpointer value;
+
+    g_hash_table_iter_init(&iter, c->config.settings);
+    while (g_hash_table_iter_next(&iter, NULL, &value)) {
+        setting_store_init((Setting*)value);
     }
 }
 
@@ -512,9 +551,28 @@ static gboolean setting_add(Client *c, const char *name, DataType type, void *va
     prop->data   = data;
 
     setting_set_value(c, prop, value, SETTING_SET);
+    /* until the snapshot is taken ':set name&' restores the default */
+    setting_store_init(prop);
 
     g_hash_table_insert(c->config.settings, (char*)name, prop);
     return TRUE;
+}
+
+static void setting_store_init(Setting *s)
+{
+    switch (s->type) {
+        case TYPE_BOOLEAN:
+            s->init.b = s->value.b;
+            break;
+
+        case TYPE_INTEGER:
+            s->init.i = s->value.i;
+            break;
+
+        default:
+            OVERWRITE_STRING(s->init.s, s->value.s);
+            break;
+    }
 }
 
 static void setting_print(Client *c, Setting *s)
@@ -538,6 +596,7 @@ static void setting_free(Setting *s)
 {
     if (s->type == TYPE_CHAR || s->type == TYPE_COLOR || s->type == TYPE_FONT) {
         g_free(s->value.s);
+        g_free(s->init.s);
     }
     g_slice_free(Setting, s);
 }

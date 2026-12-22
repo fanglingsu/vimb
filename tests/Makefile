@@ -13,7 +13,8 @@ TEST_PROGS = test-util \
 			 test-completion \
 			 test-history \
 			 test-autocmd \
-			 test-util-path
+			 test-util-path \
+			 test-setting
 
 all: $(TEST_PROGS)
 	$(Q)LD_LIBRARY_PATH="$(LD_LIBRARY_PATH):." gtester --verbose $(TEST_PROGS)
