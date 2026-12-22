@@ -18,7 +18,14 @@ of vimb would be a breeze, if not we missed our target.
 ## latest features
 Native tab support
 : Vimb now supports tabs within a single window. Use `gt`/`gT` to navigate
-  between tabs, and `:tabopen` to open URLs in new tabs.
+  between tabs (`{count}gt` jumps to tab number *count*), and `:tabopen` to
+  open URLs in new tabs.
+
+Configurable tab bar
+: New setting `show-tabs` shows the tab bar `always`, only `auto` when more
+  than one tab is open, or `never`. New setting `tabbar-position` places it at
+  the `top`, `bottom`, `left` or `right`, so tabs can be shown as a vertical
+  column.
 
 GTK4 and WebKitGTK 6.0
 : Vimb has been migrated to GTK4 and WebKitGTK 6.0 for improved performance
