@@ -9,7 +9,7 @@ nav_title: man
 
 # vimb - manual page
 
-Manual of vimb 4.0.0.
+Manual of vimb 4.1.0.
 
 * toc
 {:toc}
