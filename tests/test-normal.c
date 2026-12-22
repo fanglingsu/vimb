@@ -17,6 +17,7 @@
  * along with this program. If not, see http://www.gnu.org/licenses/.
  */
 
+#include <glib/gstdio.h>
 #include <gtk/gtk.h>
 #include <stdarg.h>
 #include <string.h>
@@ -964,6 +965,365 @@ static void test_prevnext(void)
     free_client(c);
 }
 
+static void test_local_marks(void)
+{
+    Client *c = new_client();
+    int idx_a = strchr(MARK_CHARS, 'a') - MARK_CHARS;
+    int idx_b = strchr(MARK_CHARS, 'b') - MARK_CHARS;
+
+    c->state.scroll_top = 120;
+    g_assert_cmpint(press(c, "ma"), ==, RESULT_COMPLETE);
+    g_assert_cmpuint(c->state.marks[idx_a], ==, 120);
+    assert_calls(NULL);
+
+    c->state.scroll_top = 300;
+    g_assert_cmpint(press(c, "'a"), ==, RESULT_COMPLETE);
+    assert_calls("js:window.scroll(window.screenLeft,120);", NULL);
+    /* the position left by the jump becomes the tick mark */
+    g_assert_cmpuint(c->state.marks[MARK_TICK], ==, 300);
+
+    /* The tick mark ' is not handled as a local mark: ' is not islower(),
+     * so normal_mark() takes the global branch with an index relative to
+     * GLOBAL_MARK_CHARS (negative for the MARK_CHARS literal). With no
+     * register set that reads NULL and errors - see the concern in the
+     * task report. Pin what the code really does instead of the manual. */
+    c->state.scroll_top = 150;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "''"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+    g_assert_cmpuint(c->state.marks[MARK_TICK], ==, 300);
+
+    /* marks_clear() stores -1 in unset marks */
+    c->state.marks[idx_b] = (guint64)-1;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "'b"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+
+    g_assert_cmpint(press(c, "m!"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+    free_client(c);
+}
+
+static void test_global_marks(void)
+{
+    Client *c = new_client();
+    int idx = strchr(GLOBAL_MARK_CHARS, 'A') - GLOBAL_MARK_CHARS;
+
+    c->state.uri = "http://global/";
+    c->state.scroll_top = 42;
+    g_assert_cmpint(press(c, "mA"), ==, RESULT_COMPLETE);
+    g_assert_cmpuint(c->state.global_marks[idx].pos, ==, 42);
+    g_assert_cmpstr(c->state.global_marks[idx].uri, ==, "http://global/");
+    assert_calls(NULL);
+
+    /* setting the mark again replaces the stored uri and position */
+    c->state.uri = "http://other/";
+    c->state.scroll_top = 99;
+    g_assert_cmpint(press(c, "mA"), ==, RESULT_COMPLETE);
+    g_assert_cmpuint(c->state.global_marks[idx].pos, ==, 99);
+    g_assert_cmpstr(c->state.global_marks[idx].uri, ==, "http://other/");
+    assert_calls(NULL);
+    free_client(c);
+
+    /* jumping to an unset global mark loads nothing */
+    c = new_client();
+    c->state.uri = "http://current/";
+    g_assert_cmpint(press(c, "'A"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+    free_client(c);
+}
+
+static void test_navigation_history(void)
+{
+    Client *c = new_client();
+
+    can_go_back = TRUE;
+    g_assert_cmpint(press(c, "\x0f"), ==, RESULT_COMPLETE);
+    assert_calls("history:item:-1", "history:go", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "3\x0f"), ==, RESULT_COMPLETE);
+    assert_calls("history:item:-3", "history:go", NULL);
+
+    can_go_back = FALSE;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "\x0f"), ==, RESULT_COMPLETE);
+    assert_calls(NULL);
+
+    can_go_forward = TRUE;
+    g_assert_cmpint(press(c, "\x09"), ==, RESULT_COMPLETE);
+    assert_calls("history:item:1", "history:go", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "2\x09"), ==, RESULT_COMPLETE);
+    assert_calls("history:item:2", "history:go", NULL);
+
+    can_go_forward = FALSE;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "\x09"), ==, RESULT_COMPLETE);
+    assert_calls(NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "r"), ==, RESULT_COMPLETE);
+    assert_calls("reload", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "R"), ==, RESULT_COMPLETE);
+    assert_calls("reload:nocache", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "\x03"), ==, RESULT_COMPLETE);
+    assert_calls("stop", NULL);
+    free_client(c);
+}
+
+static void test_open_clipboard(void)
+{
+    Client *c = new_client();
+
+    clipboard_primary = g_strdup("http://p/");
+    g_assert_cmpint(press(c, "p"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://p/:current", NULL);
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "P"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://p/:tab", NULL);
+
+    /* without the primary clipboard the selection clipboard is used */
+    g_clear_pointer(&clipboard_primary, g_free);
+    clipboard_selection = g_strdup("http://s/");
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "p"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://s/:current", NULL);
+
+    /* a given register takes precedence over the clipboards */
+    register_values['a'] = g_strdup("http://r/");
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "\"ap"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://r/:current", NULL);
+
+    /* an unset register is an error */
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "\"bp"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+
+    /* without any clipboard source nothing is loaded */
+    g_clear_pointer(&clipboard_selection, g_free);
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "p"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+    free_client(c);
+}
+
+static void test_open_closed_page(void)
+{
+    Client *c = new_client();
+    char *file = NULL, *content = NULL;
+    int fd;
+
+    g_assert_null(vb.files[FILES_CLOSED]);
+    g_assert_cmpint(press(c, "u"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+
+    fd = g_file_open_tmp("vimb-test-closed-XXXXXX", &file, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_true(g_close(fd, NULL));
+    g_assert_true(g_file_set_contents(file,
+        "http://one/\nhttp://two/\n", -1, NULL));
+    vb.files[FILES_CLOSED] = file;
+
+    g_assert_cmpint(press(c, "u"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://one/:current", NULL);
+    g_assert_true(g_file_get_contents(file, &content, NULL, NULL));
+    g_assert_true(g_str_has_prefix(content, "http://two/"));
+    g_free(content);
+    content = NULL;
+
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "U"), ==, RESULT_COMPLETE);
+    assert_calls("load:http://two/:tab", NULL);
+
+    /* an empty file holds no closed page */
+    g_assert_true(g_file_set_contents(file, "", -1, NULL));
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "u"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+
+    vb.files[FILES_CLOSED] = NULL;
+    g_unlink(file);
+    g_free(file);
+    free_client(c);
+}
+
+static void test_zoom(void)
+{
+    Client *c = new_client();
+
+    zoom_level = 1.0;
+    g_assert_cmpint(press(c, "zi"), ==, RESULT_COMPLETE);
+    assert_calls("zoom:text-only:1", "zoom:set:1.10", NULL);
+
+    zoom_level = 1.0;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "zI"), ==, RESULT_COMPLETE);
+    assert_calls("zoom:text-only:0", "zoom:set:1.10", NULL);
+
+    zoom_level = 1.0;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "zo"), ==, RESULT_COMPLETE);
+    assert_calls("zoom:text-only:1", "zoom:set:0.90", NULL);
+
+    zoom_level = 1.0;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "zO"), ==, RESULT_COMPLETE);
+    assert_calls("zoom:text-only:0", "zoom:set:0.90", NULL);
+
+    zoom_level = 1.0;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "3zi"), ==, RESULT_COMPLETE);
+    assert_calls("zoom:text-only:1", "zoom:set:1.30", NULL);
+
+    zoom_level = 2.0;
+    c->config.default_zoom = 100;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "zz"), ==, RESULT_COMPLETE);
+    assert_calls("zoom:text-only:0", "zoom:set:1.00", NULL);
+
+    zoom_level = 2.0;
+    c->config.default_zoom = 150;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "zz"), ==, RESULT_COMPLETE);
+    assert_calls("zoom:text-only:0", "zoom:set:1.50", NULL);
+
+    zoom_level = 1.0;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "zx"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+    free_client(c);
+}
+
+static void test_inspector(void)
+{
+    Client *c = new_client();
+
+    inspector_attached = TRUE;
+    developer_extras   = TRUE;
+    g_assert_cmpint(press(c, "gF"), ==, RESULT_COMPLETE);
+    assert_calls("inspector:close", NULL);
+
+    inspector_attached = FALSE;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gF"), ==, RESULT_COMPLETE);
+    assert_calls("inspector:show", NULL);
+
+    developer_extras = FALSE;
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gF"), ==, RESULT_ERROR);
+    assert_calls("echo:webinspector is not enabled", NULL);
+    g_assert_cmpint(last_echo_type, ==, MSG_ERROR);
+    g_assert_true(last_echo_hide);
+    free_client(c);
+}
+
+static void test_view_source(void)
+{
+    Client *c = new_client();
+    static int resource;
+    GObject *request1, *request2;
+    GAsyncReadyCallback callback1, callback2;
+    gpointer user_data1, user_data2;
+    gpointer weak1 = NULL, weak2 = NULL;
+
+    g_assert_cmpint(press(c, "gf"), ==, RESULT_ERROR);
+    g_assert_null(c->state.view_source);
+    assert_calls(NULL);
+
+    main_resource = (WebKitWebResource*)&resource;
+    g_assert_cmpint(press(c, "gf"), ==, RESULT_COMPLETE);
+    request1 = c->state.view_source;
+    g_assert_nonnull(request1);
+    g_assert_nonnull(view_source_callback);
+    callback1 = view_source_callback;
+    user_data1 = view_source_user_data;
+    g_assert_true(user_data1 == (gpointer)request1);
+    g_object_add_weak_pointer(request1, &weak1);
+
+    /* a second request clears the client of the still pending first one */
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gf"), ==, RESULT_COMPLETE);
+    request2 = c->state.view_source;
+    g_assert_nonnull(request2);
+    g_assert_true(request2 != request1);
+    g_assert_null(g_object_get_data(request1, "client"));
+    callback2 = view_source_callback;
+    user_data2 = view_source_user_data;
+    g_assert_true(user_data2 == (gpointer)request2);
+    g_object_add_weak_pointer(request2, &weak2);
+
+    /* the callback of the replaced request spawns nothing */
+    callback1((GObject*)main_resource, NULL, user_data1);
+    assert_calls(NULL);
+    g_assert_null(weak1);
+    g_assert_true(c->state.view_source == request2);
+
+    /* the current request hands the source over to the editor */
+    callback2((GObject*)main_resource, NULL, user_data2);
+    assert_calls("editor:html", NULL);
+    g_assert_null(c->state.view_source);
+    g_assert_null(weak2);
+
+    /* tab closed before the data arrives: nothing is spawned */
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "gf"), ==, RESULT_COMPLETE);
+    request1 = c->state.view_source;
+    g_assert_nonnull(request1);
+    weak1 = request1;
+    g_object_add_weak_pointer(request1, &weak1);
+    callback1 = view_source_callback;
+    user_data1 = view_source_user_data;
+    g_object_set_data(request1, "client", NULL);
+    c->state.view_source = NULL;
+    callback1((GObject*)main_resource, NULL, user_data1);
+    assert_calls(NULL);
+    g_assert_null(weak1);
+
+    main_resource = NULL;
+    free_client(c);
+}
+
+static void test_focus_last_active(void)
+{
+    Client *c = new_client();
+    const char *js = "js-sync:if (typeof vimb_input_mode_element !== 'undefined' "
+        "&& vimb_input_mode_element) { vimb_input_mode_element.focus(); 1; } "
+        "else 0;";
+
+    sync_variant = g_variant_new("(bs)", TRUE, "1");
+    g_assert_cmpint(press(c, "i"), ==, RESULT_COMPLETE);
+    assert_calls(js, NULL);
+
+    g_variant_unref(sync_variant);
+    sync_variant = g_variant_new("(bs)", TRUE, "0");
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "i"), ==, RESULT_COMPLETE);
+    assert_calls(js, "focus_input", NULL);
+
+    g_variant_unref(sync_variant);
+    sync_variant = g_variant_new("(bs)", FALSE, "1");
+    g_ptr_array_set_size(calls, 0);
+    g_assert_cmpint(press(c, "i"), ==, RESULT_ERROR);
+    assert_calls(js, NULL);
+
+    g_variant_unref(sync_variant);
+    sync_variant = NULL;
+    g_ptr_array_set_size(calls, 0);
+    g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*failed to evaluate js*");
+    g_assert_cmpint(press(c, "i"), ==, RESULT_ERROR);
+    g_test_assert_expected_messages();
+    assert_calls(js, NULL);
+    free_client(c);
+}
+
 int main(int argc, char *argv[])
 {
     g_test_init(&argc, &argv, NULL);
@@ -991,6 +1351,15 @@ int main(int argc, char *argv[])
     g_test_add_func("/test-normal/quit-queue-yank", test_quit_queue_yank);
     g_test_add_func("/test-normal/fire/search-active", test_fire);
     g_test_add_func("/test-normal/prevnext/links", test_prevnext);
+    g_test_add_func("/test-normal/mark/local", test_local_marks);
+    g_test_add_func("/test-normal/mark/global", test_global_marks);
+    g_test_add_func("/test-normal/navigate/history", test_navigation_history);
+    g_test_add_func("/test-normal/open/clipboard", test_open_clipboard);
+    g_test_add_func("/test-normal/open/closed-page", test_open_closed_page);
+    g_test_add_func("/test-normal/zoom/levels", test_zoom);
+    g_test_add_func("/test-normal/inspector/toggle", test_inspector);
+    g_test_add_func("/test-normal/view-source/request", test_view_source);
+    g_test_add_func("/test-normal/focus/last-active", test_focus_last_active);
 
     return g_test_run();
 }
