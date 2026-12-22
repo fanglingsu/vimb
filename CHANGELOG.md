@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   parsed a window id that was never used
 
 ### Fixed
+* The `:register` list no longer shows unused upper case registers. Upper case
+  registers (`"Ayy`) still append to the lower case one, and reading `"A`
+  returns its content
+* Reading a register with an empty name no longer reads past the register list
 * The hint labels and the hinted elements are styled. The hint style sheet was
   injected with author level, which WebKitGTK does not apply (#125)
 * Appending or prepending a value that is already in a list setting without

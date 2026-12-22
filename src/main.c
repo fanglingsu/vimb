@@ -612,58 +612,53 @@ gboolean vb_quit_all(gboolean force)
 }
 
 /**
- * Adds content to a named register.
+ * Returns the index of the register in REG_CHARS or -1 if there is no such
+ * register. Upper case letters address the lower case register.
+ */
+static int register_index(char buf)
+{
+    const char *reg;
+
+    if (buf >= 'A' && buf <= 'Z') {
+        buf = g_ascii_tolower(buf);
+    }
+    if (!buf || !(reg = strchr(REG_CHARS, buf))) {
+        return -1;
+    }
+    return reg - REG_CHARS;
+}
+
+/**
+ * Adds content to a named register. An upper case register name appends the
+ * content to the lower case register instead of overwriting it.
  */
 void vb_register_add(Client *c, char buf, const char *value)
 {
-    char *mark;
     int idx;
-    bool shouldAppend = false;
 
-    if (!c->state.enable_register || !buf) {
+    if (!c->state.enable_register || (idx = register_index(buf)) < 0) {
         return;
     }
 
-    /* check if its capital letter, if yes - append, don't overwrite */
-    if(buf >= 'A' && buf <= 'Z') {
-      shouldAppend = true;
-      // 32 is the magic number - ASCII offset from start of uppercase
-      // to lowercase letters
-      buf = buf + 32;
-    }
+    if (buf >= 'A' && buf <= 'Z' && c->state.reg[idx]) {
+        char *newcontents = g_strjoin("\n", c->state.reg[idx], value, NULL);
 
-    /* make sure the mark is a valid mark char */
-    if ((mark = strchr(REG_CHARS, buf))) {
-        /* get the index of the mark char */
-        idx = mark - REG_CHARS;
-
-        if (shouldAppend && c->state.reg[idx]) {
-            gchar *newcontents = g_strjoin("\n", c->state.reg[idx], value, NULL);
-            OVERWRITE_STRING(c->state.reg[idx], newcontents);
-            g_free(newcontents);
-        } else {
-            OVERWRITE_STRING(c->state.reg[idx], value);
-        }
+        OVERWRITE_STRING(c->state.reg[idx], newcontents);
+        g_free(newcontents);
+    } else {
+        OVERWRITE_STRING(c->state.reg[idx], value);
     }
 }
 
 /**
- * Lookup register entry by it's name.
+ * Lookup register entry by it's name. An upper case register name addresses
+ * the lower case register.
  */
 const char *vb_register_get(Client *c, char buf)
 {
-    char *mark;
-    int idx;
+    int idx = register_index(buf);
 
-    /* make sure the mark is a valid mark char */
-    if ((mark = strchr(REG_CHARS, buf))) {
-        /* get the index of the mark char */
-        idx = mark - REG_CHARS;
-
-        return c->state.reg[idx];
-    }
-
-    return NULL;
+    return idx < 0 ? NULL : c->state.reg[idx];
 }
 
 static void statusbar_update_downloads(Client *c, GString *status)

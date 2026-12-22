@@ -159,6 +159,13 @@ static void test_register_append(void)
     vb_register_add(c, 'A', "three");
     g_assert_cmpstr(vb_register_get(c, 'a'), ==, "one\ntwo\nthree");
 
+    /* an upper case name reads the lower case register */
+    g_assert_cmpstr(vb_register_get(c, 'A'), ==, "one\ntwo\nthree");
+
+    /* the upper case names are no registers of their own */
+    g_assert_null(strchr(REG_CHARS, 'A'));
+    g_assert_null(strchr(REG_CHARS, 'Z'));
+
     free_client(c);
 }
 
@@ -195,6 +202,9 @@ static void test_register_invalid_chars(void)
     for (i = 0; i < REG_SIZE; i++) {
         g_assert_null(c->state.reg[i]);
     }
+
+    /* the terminating NUL is no register, neither for reading */
+    g_assert_null(vb_register_get(c, 0));
 
     free_client(c);
 }
