@@ -546,7 +546,6 @@ var hints = Object.freeze((function(){
         var frames = collect(window, offsets, budget), ep,
             remaining = deadline - Date.now(),
             bindTimeout = 250,
-            waitTimeout = 5000,
             keep = remaining > 0 && hints.length < budget,
             i, j, c;
 
@@ -572,14 +571,13 @@ var hints = Object.freeze((function(){
 
         if (!isTop) {
             bindTimeout = Math.max(0, Math.min(250, remaining - 600));
-            waitTimeout = Math.max(0, remaining - 300);
         }
 
         ep = epoch;
         bindFrames(frames.map(function(f) {
             return f.win;
         }), function(ids) {
-            var i;
+            var i, childDeadline;
 
             /* the hinting was left or restarted in the meantime */
             if (ep !== epoch) {
@@ -597,11 +595,12 @@ var hints = Object.freeze((function(){
                 return;
             }
             wait = {epoch: ep, left: children.length, max: budget - hints.length, done: done};
+            childDeadline = Date.now() + Math.max(0, deadline - Date.now() - 300);
             children.forEach(function(c) {
-                tell(c.id, {op: "create", gen: ep, offsets: c.offsets, mode: config.mode, max: wait.max, deadline: deadline});
+                tell(c.id, {op: "create", gen: ep, offsets: c.offsets, mode: config.mode, max: wait.max, deadline: childDeadline});
             });
             /* A frame that does not answer is given up after a while. */
-            timer = setTimeout(finishCreate, waitTimeout);
+            timer = setTimeout(finishCreate, Math.max(0, deadline - Date.now() - 300));
         }, bindTimeout);
     }
 
