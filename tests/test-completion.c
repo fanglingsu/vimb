@@ -29,6 +29,9 @@
 /* provide a minimal Vimb struct */
 struct Vimb vb;
 
+static gboolean have_display;
+static GPtrArray *selected;
+
 static gboolean store_has(GListStore *store, const char *first)
 {
     guint n = g_list_model_get_n_items(G_LIST_MODEL(store));
@@ -254,10 +257,219 @@ static void test_filename_completion(void)
     g_free(tmp);
 }
 
+/* the select function records the values the completion offers */
+static void record_select(Client *c, char *match)
+{
+    g_ptr_array_add(selected, g_strdup(match));
+}
+
+static void assert_last_selected(const char *expected)
+{
+    g_assert_cmpuint(selected->len, >, 0);
+    g_assert_cmpstr(g_ptr_array_index(selected, selected->len - 1), ==, expected);
+}
+
+static Client *new_client(void)
+{
+    Client *c = g_new0(Client, 1);
+
+    c->mode = g_new0(Mode, 1);
+    completion_init(c);
+    selected = g_ptr_array_new_with_free_func(g_free);
+
+    return c;
+}
+
+static void free_client(Client *c)
+{
+    completion_cleanup(c);
+    g_ptr_array_free(selected, TRUE);
+    g_free(c->mode);
+    g_free(c);
+}
+
+/* The completion list is a real widget inside the box of the status bar. */
+static Client *new_widget_client(GtkWidget **parent)
+{
+    Client *c = new_client();
+
+    *parent = g_object_ref_sink(gtk_box_new(GTK_ORIENTATION_VERTICAL, 0));
+    c->window = g_object_ref_sink(gtk_window_new());
+    gtk_window_set_default_size(GTK_WINDOW(c->window), 600, 300);
+    c->statusbar.box = GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0));
+    gtk_box_append(GTK_BOX(*parent), GTK_WIDGET(c->statusbar.box));
+
+    return c;
+}
+
+static void free_widget_client(Client *c, GtkWidget *parent)
+{
+    completion_clean(c);
+    g_object_unref(c->window);
+    g_object_unref(parent);
+    free_client(c);
+}
+
+static GListStore *store_of(const char *first, ...)
+{
+    va_list args;
+    const char *value;
+    GListStore *store = completion_store_new();
+
+    va_start(args, first);
+    for (value = first; value; value = va_arg(args, const char*)) {
+        CompletionItem *item = completion_item_new(value, NULL);
+        g_list_store_append(store, item);
+        g_object_unref(item);
+    }
+    va_end(args);
+
+    return store;
+}
+
+static void test_create_single_item_is_selected_directly(void)
+{
+    Client *c = new_client();
+    GListStore *store = store_of("only", NULL);
+    gpointer weak = store;
+
+    g_object_add_weak_pointer(G_OBJECT(store), &weak);
+    /* no list is shown, the only match is used and the store is consumed */
+    g_assert_false(completion_create(c, store, record_select, FALSE));
+    g_assert_cmpuint(selected->len, ==, 1);
+    assert_last_selected("only");
+    g_assert_null(weak);
+    g_assert_false(c->mode->flags & FLAG_COMPLETION);
+    free_client(c);
+}
+
+static void test_next_without_list_does_nothing(void)
+{
+    Client *c = new_client();
+
+    g_assert_false(completion_next(c, FALSE));
+    g_assert_false(completion_next(c, TRUE));
+    g_assert_cmpuint(selected->len, ==, 0);
+    free_client(c);
+}
+
+static void test_clean_without_list_resets_flag(void)
+{
+    Client *c = new_client();
+
+    c->mode->flags |= FLAG_COMPLETION | FLAG_HINTING;
+    completion_clean(c);
+    g_assert_false(c->mode->flags & FLAG_COMPLETION);
+    /* other flags stay */
+    g_assert_true(c->mode->flags & FLAG_HINTING);
+    free_client(c);
+}
+
+static void test_cleanup_frees_completion(void)
+{
+    Client *c = new_client();
+
+    g_assert_nonnull(c->comp);
+    completion_cleanup(c);
+    g_assert_null(c->comp);
+    /* a second cleanup is harmless */
+    completion_cleanup(c);
+    g_ptr_array_free(selected, TRUE);
+    g_free(c->mode);
+    g_free(c);
+}
+
+static void test_list_forward_cycle(void)
+{
+    GtkWidget *parent;
+    Client *c;
+
+    if (!have_display) {
+        g_test_skip("no display available");
+        return;
+    }
+    c = new_widget_client(&parent);
+
+    g_assert_true(completion_create(c, store_of("a", "b", "c", NULL), record_select, FALSE));
+    g_assert_true(c->mode->flags & FLAG_COMPLETION);
+    /* the first item is selected at once */
+    g_assert_cmpuint(selected->len, ==, 1);
+    assert_last_selected("a");
+
+    g_assert_true(completion_next(c, FALSE));
+    assert_last_selected("b");
+    g_assert_true(completion_next(c, FALSE));
+    assert_last_selected("c");
+
+    /* stepping behind the last item shows the typed text again ... */
+    g_assert_false(completion_next(c, FALSE));
+    g_assert_cmpuint(selected->len, ==, 3);
+    /* ... and the next step starts again at the first item */
+    g_assert_true(completion_next(c, FALSE));
+    assert_last_selected("a");
+
+    free_widget_client(c, parent);
+}
+
+static void test_list_backward_cycle(void)
+{
+    GtkWidget *parent;
+    Client *c;
+
+    if (!have_display) {
+        g_test_skip("no display available");
+        return;
+    }
+    c = new_widget_client(&parent);
+
+    /* backward starts at the last item */
+    g_assert_true(completion_create(c, store_of("a", "b", "c", NULL), record_select, TRUE));
+    assert_last_selected("c");
+    g_assert_true(completion_next(c, TRUE));
+    assert_last_selected("b");
+    g_assert_true(completion_next(c, TRUE));
+    assert_last_selected("a");
+
+    /* stepping before the first item shows the typed text again */
+    g_assert_false(completion_next(c, TRUE));
+    g_assert_cmpuint(selected->len, ==, 3);
+    g_assert_true(completion_next(c, TRUE));
+    assert_last_selected("c");
+
+    free_widget_client(c, parent);
+}
+
+static void test_list_clean_removes_widget(void)
+{
+    GtkWidget *parent;
+    Client *c;
+
+    if (!have_display) {
+        g_test_skip("no display available");
+        return;
+    }
+    c = new_widget_client(&parent);
+
+    completion_create(c, store_of("a", "b", NULL), record_select, FALSE);
+    /* status bar and list are children of the parent */
+    g_assert_nonnull(gtk_widget_get_next_sibling(gtk_widget_get_first_child(parent)));
+
+    completion_clean(c);
+    g_assert_null(gtk_widget_get_next_sibling(gtk_widget_get_first_child(parent)));
+    g_assert_false(c->mode->flags & FLAG_COMPLETION);
+    /* no further steps after the list is gone */
+    g_assert_false(completion_next(c, FALSE));
+    /* and a second clean is harmless */
+    completion_clean(c);
+
+    free_widget_client(c, parent);
+}
+
 int main(int argc, char *argv[])
 {
     g_test_init(&argc, &argv, NULL);
 
+    have_display = gtk_init_check();
     memset(&vb, 0, sizeof(vb));
 
     g_test_add_func("/test-completion/item-new", test_item_new);
@@ -270,6 +482,14 @@ int main(int argc, char *argv[])
     g_test_add_func("/test-completion/ex-no-match", test_ex_completion_no_match);
     g_test_add_func("/test-completion/setting", test_setting_completion);
     g_test_add_func("/test-completion/filename", test_filename_completion);
+
+    g_test_add_func("/test-completion/create/single-item", test_create_single_item_is_selected_directly);
+    g_test_add_func("/test-completion/next/without-list", test_next_without_list_does_nothing);
+    g_test_add_func("/test-completion/clean/without-list", test_clean_without_list_resets_flag);
+    g_test_add_func("/test-completion/cleanup", test_cleanup_frees_completion);
+    g_test_add_func("/test-completion/list/forward-cycle", test_list_forward_cycle);
+    g_test_add_func("/test-completion/list/backward-cycle", test_list_backward_cycle);
+    g_test_add_func("/test-completion/list/clean-removes-widget", test_list_clean_removes_widget);
 
     return g_test_run();
 }

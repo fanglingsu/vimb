@@ -4,3 +4,6 @@
 *.tar.gz
 sandbox
 version.h
+*.gcda
+*.gcno
+coverage

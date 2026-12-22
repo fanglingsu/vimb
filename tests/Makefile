@@ -14,12 +14,22 @@ TEST_PROGS = test-util \
 			 test-history \
 			 test-autocmd \
 			 test-util-path \
-			 test-setting
+			 test-setting \
+			 test-hints \
+			 test-util-expansion \
+			 test-ext-util \
+			 test-bookmark \
+			 test-ex
 
 all: $(TEST_PROGS)
 	$(Q)LD_LIBRARY_PATH="$(LD_LIBRARY_PATH):." gtester --verbose $(TEST_PROGS)
 
 ${TEST_PROGS}: ../$(SRCDIR)/vimb.so
+
+# the web extension helpers are not part of vimb.so, build them into the test
+test-ext-util: test-ext-util.c ../$(SRCDIR)/webextension/ext-util.c
+	@echo "${CC} $@"
+	$(Q)$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test-ext-util.c ../$(SRCDIR)/webextension/ext-util.c ../$(SRCDIR)/vimb.so $(LDFLAGS)
 
 test-%: test-%.c
 	@echo "${CC} $@"

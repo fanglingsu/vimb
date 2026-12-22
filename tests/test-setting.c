@@ -1,7 +1,7 @@
 /**
  * vimb - a webkit based vim like browser.
  *
- * Copyright (C) 2012-2018 Daniel Carl
+ * Copyright (C) 2012-2026 Daniel Carl
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,6 +21,7 @@
 #include <string.h>
 #include <src/main.h>
 #include <src/setting.h>
+#include <src/completion.h>
 
 /* provide a minimal Vimb struct */
 struct Vimb vb;
@@ -226,6 +227,250 @@ static void test_reset_unknown_setting_is_error(void)
     free_client(c);
 }
 
+static Setting *add_list(Client *c, const char *name, const char *value, int flags)
+{
+    Setting *s = add_string(c, name, value, NULL);
+
+    s->flags = flags;
+
+    return s;
+}
+
+static void test_get_prints_value(void)
+{
+    Client *c = new_client();
+
+    add_bool(c, "flag", TRUE);
+    add_int(c, "count", 7);
+    add_string(c, "text", "hello", NULL);
+
+    /* without value the setting is printed, the input stays visible */
+    g_assert_cmpint(run(c, "flag", NULL), ==, CMD_SUCCESS | CMD_KEEPINPUT);
+    g_assert_cmpint(last_echo_type, ==, MSG_NORMAL);
+    g_assert_cmpstr(last_echo, ==, "  flag=true");
+    run(c, "count?", NULL);
+    g_assert_cmpstr(last_echo, ==, "  count=7");
+    run(c, "text", NULL);
+    g_assert_cmpstr(last_echo, ==, "  text=hello");
+    free_client(c);
+}
+
+static void test_set_boolean(void)
+{
+    unsigned int i;
+    struct {
+        const char *param;
+        gboolean    value;
+    } data[] = {
+        {"true", TRUE}, {"TRUE", TRUE}, {"on", TRUE}, {"On", TRUE},
+        {"false", FALSE}, {"off", FALSE}, {"yes", FALSE}, {"", FALSE},
+    };
+    Client *c = new_client();
+    Setting *s = add_bool(c, "flag", FALSE);
+
+    for (i = 0; i < LENGTH(data); i++) {
+        s->value.b = !data[i].value;
+        g_assert_true(run(c, "flag", data[i].param) & CMD_SUCCESS);
+        g_assert_cmpint(s->value.b, ==, data[i].value);
+    }
+    free_client(c);
+}
+
+static void test_toggle(void)
+{
+    Client *c = new_client();
+    Setting *b = add_bool(c, "flag", FALSE);
+
+    g_assert_cmpint(run(c, "flag!", NULL), ==, CMD_SUCCESS | CMD_KEEPINPUT);
+    g_assert_true(b->value.b);
+    g_assert_cmpstr(last_echo, ==, "  flag=true");
+    run(c, "flag!", NULL);
+    g_assert_false(b->value.b);
+
+    /* only booleans can be toggled */
+    add_int(c, "count", 1);
+    g_assert_cmpint(run(c, "count!", NULL), ==, CMD_ERROR | CMD_KEEPINPUT);
+    g_assert_cmpint(last_echo_type, ==, MSG_ERROR);
+    g_assert_nonnull(strstr(last_echo, "none boolean count"));
+    free_client(c);
+}
+
+static void test_integer_operations(void)
+{
+    Client *c = new_client();
+    Setting *s = add_int(c, "count", 7);
+
+    run(c, "count", "10");
+    g_assert_cmpint(s->value.i, ==, 10);
+    run(c, "count+", "5");
+    g_assert_cmpint(s->value.i, ==, 15);
+    /* ^= multiplies */
+    run(c, "count^", "2");
+    g_assert_cmpint(s->value.i, ==, 30);
+    run(c, "count-", "4");
+    g_assert_cmpint(s->value.i, ==, 26);
+    free_client(c);
+}
+
+static void test_string_operations(void)
+{
+    Client *c = new_client();
+    Setting *s = add_string(c, "text", "foo", NULL);
+
+    run(c, "text+", "bar");
+    g_assert_cmpstr(s->value.s, ==, "foobar");
+    run(c, "text^", "x");
+    g_assert_cmpstr(s->value.s, ==, "xfoobar");
+    /* without list flag the part is removed wherever it is found */
+    run(c, "text-", "ob");
+    g_assert_cmpstr(s->value.s, ==, "xfoar");
+    /* removing something that isn't there keeps the value */
+    run(c, "text-", "zzz");
+    g_assert_cmpstr(s->value.s, ==, "xfoar");
+    free_client(c);
+}
+
+static void test_empty_string_operations(void)
+{
+    Client *c = new_client();
+    Setting *s = add_list(c, "list", "", FLAG_LIST);
+
+    /* no separator is added to an empty list */
+    run(c, "list+", "a");
+    g_assert_cmpstr(s->value.s, ==, "a");
+    run(c, "list-", "a");
+    g_assert_cmpstr(s->value.s, ==, "");
+    run(c, "list^", "b");
+    g_assert_cmpstr(s->value.s, ==, "b");
+    run(c, "list-", "x");
+    g_assert_cmpstr(s->value.s, ==, "b");
+    free_client(c);
+}
+
+static void test_list_operations(void)
+{
+    Client *c = new_client();
+    Setting *s = add_list(c, "list", "a,b,c", FLAG_LIST);
+
+    run(c, "list+", "d");
+    g_assert_cmpstr(s->value.s, ==, "a,b,c,d");
+    run(c, "list^", "z");
+    g_assert_cmpstr(s->value.s, ==, "z,a,b,c,d");
+    /* the separator is removed together with the item */
+    run(c, "list-", "b");
+    g_assert_cmpstr(s->value.s, ==, "z,a,c,d");
+    run(c, "list-", "z");
+    g_assert_cmpstr(s->value.s, ==, "a,c,d");
+    run(c, "list-", "d");
+    g_assert_cmpstr(s->value.s, ==, "a,c");
+    /* without the NODUP flag duplicates are allowed */
+    run(c, "list+", "a");
+    g_assert_cmpstr(s->value.s, ==, "a,c,a");
+    /* an appended empty value adds no separator */
+    run(c, "list+", "");
+    g_assert_cmpstr(s->value.s, ==, "a,c,a");
+    free_client(c);
+}
+
+static void test_list_removes_whole_items_only(void)
+{
+    Client *c = new_client();
+    Setting *s = add_list(c, "list", "ab,abc,b", FLAG_LIST);
+
+    run(c, "list-", "a");
+    g_assert_cmpstr(s->value.s, ==, "ab,abc,b");
+    run(c, "list-", "b");
+    g_assert_cmpstr(s->value.s, ==, "ab,abc");
+    run(c, "list-", "abc");
+    g_assert_cmpstr(s->value.s, ==, "ab");
+    free_client(c);
+}
+
+static void test_list_nodup(void)
+{
+    Client *c = new_client();
+    Setting *s = add_list(c, "list", "a,b", FLAG_LIST|FLAG_NODUP);
+
+    run(c, "list+", "b");
+    g_assert_cmpstr(s->value.s, ==, "a,b");
+    run(c, "list^", "a");
+    g_assert_cmpstr(s->value.s, ==, "a,b");
+    run(c, "list+", "c");
+    g_assert_cmpstr(s->value.s, ==, "a,b,c");
+    /* a longer item containing the value is not a duplicate */
+    run(c, "list+", "ab");
+    g_assert_cmpstr(s->value.s, ==, "a,b,c,ab");
+    free_client(c);
+}
+
+static void test_setter_rejects_new_value(void)
+{
+    Client *c = new_client();
+    Setting *s = add_string(c, "text", "init", recording_setter);
+
+    setter_accepts = FALSE;
+    g_assert_cmpint(run(c, "text", "new"), ==, CMD_ERROR | CMD_KEEPINPUT);
+    g_assert_cmpstr(s->value.s, ==, "init");
+    g_assert_cmpint(last_echo_type, ==, MSG_ERROR);
+    g_assert_cmpstr(last_echo, ==, "Could not set text");
+
+    /* the setter sees the computed value of an append, not the argument */
+    setter_accepts = TRUE;
+    run(c, "text+", "er");
+    g_assert_cmpstr(setter_seen, ==, "initer");
+    g_assert_cmpstr(s->value.s, ==, "initer");
+    free_client(c);
+}
+
+static void test_run_errors(void)
+{
+    Client *c = new_client();
+
+    add_string(c, "text", "init", NULL);
+
+    g_assert_cmpint(run(c, "", "x"), ==, CMD_ERROR | CMD_KEEPINPUT);
+    g_assert_cmpint(run(c, "missing", "x"), ==, CMD_ERROR | CMD_KEEPINPUT);
+    g_assert_cmpstr(last_echo, ==, "Config 'missing' not found");
+    /* modifiers need a value */
+    g_assert_cmpint(run(c, "text+", NULL), ==, CMD_ERROR | CMD_KEEPINPUT);
+    g_assert_cmpstr(last_echo, ==, "No valid value");
+    free_client(c);
+}
+
+static void test_fill_completion(void)
+{
+    GListStore *store;
+    Client *c = new_client();
+    CompletionItem *item;
+
+    add_bool(c, "tabs", TRUE);
+    add_bool(c, "tabbar", TRUE);
+    add_int(c, "zoom", 1);
+
+    store = g_list_store_new(COMPLETION_TYPE_ITEM);
+    g_assert_true(setting_fill_completion(c, store, ""));
+    g_assert_cmpuint(g_list_model_get_n_items(G_LIST_MODEL(store)), ==, 3);
+    g_object_unref(store);
+
+    store = g_list_store_new(COMPLETION_TYPE_ITEM);
+    g_assert_true(setting_fill_completion(c, store, "tab"));
+    g_assert_cmpuint(g_list_model_get_n_items(G_LIST_MODEL(store)), ==, 2);
+    g_object_unref(store);
+
+    store = g_list_store_new(COMPLETION_TYPE_ITEM);
+    g_assert_true(setting_fill_completion(c, store, "zo"));
+    item = g_list_model_get_item(G_LIST_MODEL(store), 0);
+    g_assert_cmpstr(completion_item_get_first(item), ==, "zoom");
+    g_object_unref(item);
+    g_object_unref(store);
+
+    store = g_list_store_new(COMPLETION_TYPE_ITEM);
+    g_assert_false(setting_fill_completion(c, store, "x"));
+    g_assert_cmpuint(g_list_model_get_n_items(G_LIST_MODEL(store)), ==, 0);
+    g_object_unref(store);
+    free_client(c);
+}
+
 int main(int argc, char *argv[])
 {
     g_test_init(&argc, &argv, NULL);
@@ -236,6 +481,19 @@ int main(int argc, char *argv[])
     g_test_add_func("/test-setting/reset/calls-setter", test_reset_calls_setter_with_init_value);
     g_test_add_func("/test-setting/reset/setter-rejects", test_reset_rejected_by_setter_keeps_value);
     g_test_add_func("/test-setting/reset/unknown-setting", test_reset_unknown_setting_is_error);
+
+    g_test_add_func("/test-setting/get/prints-value", test_get_prints_value);
+    g_test_add_func("/test-setting/set/boolean", test_set_boolean);
+    g_test_add_func("/test-setting/toggle", test_toggle);
+    g_test_add_func("/test-setting/integer/operations", test_integer_operations);
+    g_test_add_func("/test-setting/string/operations", test_string_operations);
+    g_test_add_func("/test-setting/string/empty-operations", test_empty_string_operations);
+    g_test_add_func("/test-setting/list/operations", test_list_operations);
+    g_test_add_func("/test-setting/list/whole-items-only", test_list_removes_whole_items_only);
+    g_test_add_func("/test-setting/list/nodup", test_list_nodup);
+    g_test_add_func("/test-setting/setter-rejects", test_setter_rejects_new_value);
+    g_test_add_func("/test-setting/run-errors", test_run_errors);
+    g_test_add_func("/test-setting/fill-completion", test_fill_completion);
 
     return g_test_run();
 }

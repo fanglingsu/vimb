@@ -43,6 +43,7 @@ uninstall:
 	$(RM) $(METAINFOPREFIX)/vimb.metainfo.xml
 
 clean: src.subdir-clean test-clean
+	$(Q)$(RM) src/*.gcda src/*.gcno tests/*.gcda tests/*.gcno
 
 # Build and install vimb into a self-contained ./sandbox tree that mirrors the
 # configured PREFIX, so it can be run without a system-wide install. The sandbox
@@ -59,6 +60,24 @@ test: version.h
 	$(MAKE) -C src vimb.so
 	$(MAKE) -C tests
 
+# Build with gcov instrumentation, run the tests and print per-file line
+# coverage of src/. Starts from a clean tree so no stale counters survive;
+# run `make clean` afterwards to get back to a normal build. The report goes
+# to stdout without the lists of missed lines (run `gcovr -r . --filter src/`
+# after it for those); gcovr is used if installed, else a plain gcov summary.
+coverage:
+	$(Q)$(MAKE) clean
+	$(Q)$(MAKE) CFLAGS="--coverage -O0 -g" LDFLAGS="--coverage" test
+	@if command -v gcovr >/dev/null 2>&1; then \
+		gcovr -r . --filter 'src/' | cut -c1-66; \
+	else \
+		echo "line coverage of src/*.c (install gcovr for a full report):"; \
+		cd src && for f in *.c; do \
+			gcov -n -o . $$f 2>/dev/null | awk -v f="$$f" \
+				"\$$0 ~ \"^File '\"f\"'\" {getline; print f \": \" \$$0}"; \
+		done; \
+	fi
+
 test-clean:
 	$(MAKE) -C tests clean
 
@@ -68,4 +87,4 @@ test-clean:
 %.subdir-clean:
 	$(Q)$(MAKE) -C $* clean
 
-.PHONY: all options install uninstall clean sandbox runsandbox
+.PHONY: coverage test all options install uninstall clean sandbox runsandbox
