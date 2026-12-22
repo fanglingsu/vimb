@@ -160,9 +160,11 @@ a, a:link {
     text-decoration: none;
 }
 
+/*
 a[href^="http"]:after {
     content: "\279A";
 }
+*/
 
 a:focus, a:hover {
     color: #0181eb;
