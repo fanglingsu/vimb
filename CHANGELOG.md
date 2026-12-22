@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+* Add `:set var&` to reset a setting to the value it had after the config file
+  and `--cmd` were processed, so an `:autocmd` can restore values changed for
+  specific pages (#124)
+
+### Changed
+* The `--cmd` option commands are now run for every tab, not only the first one
+  (#124)
+
 ### Removed
 * Removed the `-e, --embed` commandline option and the `FEATURE_NO_XEMBED`
   define: GTK4 has no XEmbed support (GtkPlug/GtkSocket), the option only

@@ -159,6 +159,7 @@ typedef struct {
     SettingFunction setter;
     int             flags;
     void            *data;  /* data given to the setter */
+    SettingValue    init;   /* value to restore with :set name&, see setting_snapshot_init() */
 } Setting;
 
 struct State {

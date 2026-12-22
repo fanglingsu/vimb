@@ -25,6 +25,7 @@
 #include "main.h"
 
 void setting_init(Client *c);
+void setting_snapshot_init(Client *c);
 void setting_cleanup(Client *c);
 VbCmdResult setting_run(Client *c, char *name, const char *param);
 gboolean setting_fill_completion(Client *c, GListStore *store, const char *input);

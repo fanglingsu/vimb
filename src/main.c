@@ -2634,6 +2634,14 @@ Client *vb_tab_new(Client *related, const char *uri, gboolean active)
     /* Read config file */
     ex_run_file(c, vb.files[FILES_CONFIG]);
 
+    /* Process the --cmd given on the command line for every tab */
+    for (GSList *l = vb.cmdargs; l; l = l->next) {
+        ex_run_string(c, l->data, false);
+    }
+
+    /* Values set so far are the ones ':set name&' restores */
+    setting_snapshot_init(c);
+
     /* Switch to the new tab and focus its webview */
     if (active) {
         gtk_notebook_set_current_page(GTK_NOTEBOOK(vb.notebook), page_num);
@@ -3451,10 +3459,6 @@ int main(int argc, char* argv[])
     c = client_new(NULL);
     client_show(NULL, c);
 
-    /* process the --cmd if this was given */
-    for (GSList *l = vb.cmdargs; l; l = l->next) {
-        ex_run_string(c, l->data, false);
-    }
     if (argc <= 1) {
         vb_load_uri(c, &(Arg){TARGET_CURRENT, NULL});
     } else if (!strcmp(argv[argc - 1], "-")) {
