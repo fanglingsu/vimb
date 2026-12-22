@@ -17,7 +17,6 @@
  * along with this program. If not, see http://www.gnu.org/licenses/.
  */
 
-#include <ctype.h>
 #include <string.h>
 
 #include "ascii.h"
@@ -604,14 +603,19 @@ static VbResult normal_mark(Client *c, const NormalCmdInfo *info)
     char *current_uri;
     char *mark;
     Arg *arg;
+    gboolean local;
     int idx;
 
     /* check if the second char is a valid mark char */
-    if (!(mark = strchr(MARK_CHARS, info->key2)) && !(mark = strchr(GLOBAL_MARK_CHARS, info->key2))) {
+    if ((mark = strchr(MARK_CHARS, info->key2))) {
+        local = TRUE;
+    } else if ((mark = strchr(GLOBAL_MARK_CHARS, info->key2))) {
+        local = FALSE;
+    } else {
         return RESULT_ERROR;
     }
 
-    if (islower(*mark)) {
+    if (local) {
         /* get the index of the mark char */
         idx = mark - MARK_CHARS;
 

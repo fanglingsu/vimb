@@ -982,11 +982,38 @@ static void test_local_marks(void)
     /* the position left by the jump becomes the tick mark */
     g_assert_cmpuint(c->state.marks[MARK_TICK], ==, 300);
 
-    /* The '' jump (back to the tick mark) is deliberately not tested:
-     * normal_mark() takes the global branch for ' and computes
-     * idx = mark - GLOBAL_MARK_CHARS from a pointer into MARK_CHARS, reading
-     * global_marks[] out of bounds (src/normal.c, the strchr(MARK_CHARS) /
-     * idx = mark - GLOBAL_MARK_CHARS lines). A test belongs with a src fix. */
+    /* '' jumps back to the tick mark and swaps it with the position left */
+    g_ptr_array_set_size(calls, 0);
+    c->state.scroll_top = 150;
+    g_assert_cmpint(press(c, "''"), ==, RESULT_COMPLETE);
+    assert_calls("js:window.scroll(window.screenLeft,300);", NULL);
+    g_assert_cmpuint(c->state.marks[MARK_TICK], ==, 150);
+
+    g_ptr_array_set_size(calls, 0);
+    c->state.scroll_top = 300;
+    g_assert_cmpint(press(c, "''"), ==, RESULT_COMPLETE);
+    assert_calls("js:window.scroll(window.screenLeft,150);", NULL);
+    g_assert_cmpuint(c->state.marks[MARK_TICK], ==, 300);
+
+    /* m' stores the current scroll position in the tick mark */
+    g_ptr_array_set_size(calls, 0);
+    c->state.scroll_top = 77;
+    g_assert_cmpint(press(c, "m'"), ==, RESULT_COMPLETE);
+    g_assert_cmpuint(c->state.marks[MARK_TICK], ==, 77);
+    assert_calls(NULL);
+
+    /* an unset local mark is (guint64)-1, as marks_clear() stores it */
+    g_ptr_array_set_size(calls, 0);
+    c->state.marks[MARK_TICK] = (guint64)-1;
+    g_assert_cmpint(press(c, "''"), ==, RESULT_ERROR);
+    assert_calls(NULL);
+
+    /* the unset check is (int)(marks[idx] - .5) < 0, so a zeroed mark
+     * (as the fixture starts them) counts as set and jumps to 0 */
+    g_ptr_array_set_size(calls, 0);
+    c->state.marks[MARK_TICK] = 0;
+    g_assert_cmpint(press(c, "''"), ==, RESULT_COMPLETE);
+    assert_calls("js:window.scroll(window.screenLeft,0);", NULL);
 
     /* marks_clear() stores -1 in unset marks */
     c->state.marks[idx_b] = (guint64)-1;
@@ -1006,9 +1033,11 @@ static void test_global_marks(void)
 
     c->state.uri = "http://global/";
     c->state.scroll_top = 42;
+    c->state.marks[MARK_TICK] = 55;
     g_assert_cmpint(press(c, "mA"), ==, RESULT_COMPLETE);
     g_assert_cmpuint(c->state.global_marks[idx].pos, ==, 42);
     g_assert_cmpstr(c->state.global_marks[idx].uri, ==, "http://global/");
+    g_assert_cmpuint(c->state.marks[MARK_TICK], ==, 55);
     assert_calls(NULL);
 
     /* setting the mark again replaces the stored uri and position */
