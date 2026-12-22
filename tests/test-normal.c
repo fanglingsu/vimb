@@ -982,16 +982,11 @@ static void test_local_marks(void)
     /* the position left by the jump becomes the tick mark */
     g_assert_cmpuint(c->state.marks[MARK_TICK], ==, 300);
 
-    /* The tick mark ' is not handled as a local mark: ' is not islower(),
-     * so normal_mark() takes the global branch with an index relative to
-     * GLOBAL_MARK_CHARS (negative for the MARK_CHARS literal). With no
-     * register set that reads NULL and errors - see the concern in the
-     * task report. Pin what the code really does instead of the manual. */
-    c->state.scroll_top = 150;
-    g_ptr_array_set_size(calls, 0);
-    g_assert_cmpint(press(c, "''"), ==, RESULT_ERROR);
-    assert_calls(NULL);
-    g_assert_cmpuint(c->state.marks[MARK_TICK], ==, 300);
+    /* The '' jump (back to the tick mark) is deliberately not tested:
+     * normal_mark() takes the global branch for ' and computes
+     * idx = mark - GLOBAL_MARK_CHARS from a pointer into MARK_CHARS, reading
+     * global_marks[] out of bounds (src/normal.c, the strchr(MARK_CHARS) /
+     * idx = mark - GLOBAL_MARK_CHARS lines). A test belongs with a src fix. */
 
     /* marks_clear() stores -1 in unset marks */
     c->state.marks[idx_b] = (guint64)-1;
