@@ -1,7 +1,7 @@
 /**
  * vimb - a webkit based vim like browser.
  *
- * Copyright (C) 2012-2018 Daniel Carl
+ * Copyright (C) 2012-2026 Daniel Carl
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,6 +23,12 @@
 #include <gtk/gtk.h>
 
 #include "main.h"
+
+/* Setting flags for Setting.flags. */
+enum {
+    FLAG_LIST  = (1<<1),    /* setting contains a ',' separated list of values */
+    FLAG_NODUP = (1<<2),    /* don't allow duplicate strings within list values */
+};
 
 void setting_init(Client *c);
 void setting_snapshot_init(Client *c);
