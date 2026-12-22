@@ -25,10 +25,12 @@
     in that slice show up on the elements, and scrolling leaf.html inside the
     frame moves labels into and out of the visible slice.
   - display:none frame: NO hints anywhere inside it; the frame is skipped.
-  - srcdoc sandboxed frame (sandbox="allow-same-origin", no allow-scripts, so
-    the hints script cannot run in it and it never answers): the non-answering
-    frame is dropped after the short bind timeout; hinting still finishes
-    within about 5 seconds and the rest of the page remains hintable.
+  - srcdoc sandboxed frame (sandbox="allow-same-origin", no allow-scripts):
+    this frame is expected not to run the hints script, so it is the
+    never-answers case; if it does answer it is simply hinted like any other
+    frame. Either way hinting must still finish before the hint creation times
+    out (~5 s; the top-frame deadline is Date.now() + 5000) and the rest of
+    the page must stay hintable.
   - Border/padding leaf.html frame (iframe with border: 20px solid #333 inside
     a wrapper div with padding: 10px): hints inside it sit on the hinted
     controls with the 20px border and 10px padding accounted for, also while
