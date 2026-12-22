@@ -22,6 +22,8 @@
 
 #include "main.h"
 
+#define HINTS_SCRIPT_WORLD "vimb-hints"
+
 VbResult hints_keypress(Client *c, int key);
 void hints_create(Client *c, const char *input);
 void hints_fire(Client *c);
@@ -31,6 +33,8 @@ gboolean hints_parse_prompt(const char *prompt, char *mode, gboolean *is_gmode);
 gboolean hints_is_gmode(void);
 void hints_clear(Client *c);
 void hints_cleanup(Client *c);
+gboolean hints_handle_result(Client *c, char *value);
+void hints_run(Client *c, const char *js);
 void hints_focus_next(Client *c, const gboolean back);
 
 #endif /* end of include guard: _HINTS_H */

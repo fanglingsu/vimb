@@ -23,6 +23,7 @@
 #include <libsoup/soup.h>
 #include <webkit/webkit-web-process-extension.h>
 
+#include "ext-bridge.h"
 #include "ext-main.h"
 #include "ext-util.h"
 #include "js-snippets.h"
@@ -64,6 +65,9 @@ void webkit_web_process_extension_initialize_with_user_data(WebKitWebProcessExte
      * This is the non-deprecated way to access frames in WebKitGTK 6.0+ */
     world = webkit_script_world_get_default();
     g_signal_connect(world, "window-object-cleared", G_CALLBACK(on_window_object_cleared), NULL);
+
+    /* the frames of a page talk to each other through the bridge */
+    ext_bridge_init();
 }
 
 /**
@@ -211,54 +215,6 @@ static gboolean on_web_page_user_message_received(WebKitWebPage *web_page,
 
             if (js_context) {
                 ext_util_js_eval(js_context, JS_FOCUS_INPUT, NULL);
-                g_object_unref(js_context);
-            }
-        }
-        return TRUE;
-    }
-
-    /* LockInput - Lock an input element */
-    if (g_strcmp0(name, "LockInput") == 0) {
-        const char *element_id;
-        WebKitFrame *frame;
-        JSCContext *js_context;
-
-        g_variant_get(parameters, "(&s)", &element_id);
-
-        frame = get_main_frame(web_page);
-        if (frame) {
-            js_context = webkit_frame_get_js_context(frame);
-
-            if (js_context) {
-                char *escaped_id = g_strescape(element_id, NULL);
-                char *js = g_strdup_printf(JS_LOCK_INPUT, escaped_id);
-                ext_util_js_eval(js_context, js, NULL);
-                g_free(js);
-                g_free(escaped_id);
-                g_object_unref(js_context);
-            }
-        }
-        return TRUE;
-    }
-
-    /* UnlockInput - Unlock an input element */
-    if (g_strcmp0(name, "UnlockInput") == 0) {
-        const char *element_id;
-        WebKitFrame *frame;
-        JSCContext *js_context;
-
-        g_variant_get(parameters, "(&s)", &element_id);
-
-        frame = get_main_frame(web_page);
-        if (frame) {
-            js_context = webkit_frame_get_js_context(frame);
-
-            if (js_context) {
-                char *escaped_id = g_strescape(element_id, NULL);
-                char *js = g_strdup_printf(JS_UNLOCK_INPUT, escaped_id);
-                ext_util_js_eval(js_context, js, NULL);
-                g_free(js);
-                g_free(escaped_id);
                 g_object_unref(js_context);
             }
         }

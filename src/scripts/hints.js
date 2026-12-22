@@ -1,14 +1,39 @@
+/* Every frame of a page runs this script in an isolated script world. The top
+   frame coordinates the hinting. It creates the hints of its own document and
+   asks the visible frames within to do the same, each frame reports the data
+   of its hints back and is told by the parent what to do with them. Frames of
+   different origins can not talk to each other, so the messages pass the bridge
+   of the web process extension (vimbBridge), that exists in this script world
+   only. It does not show them to the page, so a page can neither read nor forge
+   them, and it only passes messages between a frame and its parent. The script
+   also finds the field of the page the external editor works on, wherever the
+   focus is. */
 var hints = Object.freeze((function(){
     'use strict';
 
-    var hints      = [],   /* holds all hint data (hinted element, label, number) in view port */
-        docs       = [],   /* hold the affected document with the start and end index of the hints */
+    var hints      = [],   /* holds all hint data (hinted element, label, number) of this frame and its subframes */
+        docs       = [],   /* hold the affected document with its label container */
+        children   = [],   /* holds the subframes that were asked to create hints */
         validHints = [],   /* holds the valid hinted elements matching the filter condition */
         activeHint,        /* holds the active hint object */
         filterText = "",   /* holds the typed text filter */
         filterKeys = "",   /* holds the typed hint-keys filter */
         attr = "vimbhint",
-        config;
+        bridge = typeof vimbBridge === "object" ? vimbBridge : null,
+        pending = {},      /* holds the callbacks waiting for a frame to bind to a token */
+        seq = 0,           /* makes the tokens differ */
+        isTop = window.parent === window,
+        active = false,    /* true while hints of this frame are in use */
+        listening = false, /* true while the scroll and resize listeners are set */
+        creating = false,  /* true while waiting for the subframes to create their hints */
+        wait,              /* holds the pending creation of the subframe hints */
+        timer = 0,         /* waits for the subframes to create their hints */
+        epoch = 0,         /* is increased to ignore the answers of an outdated creation */
+        deferFollow = false,
+        deferFire = false,
+        config,
+        fields = Object.create(null); /* holds the fields, that are edited in an external editor, by token */
+
     /* the hint class used to maintain hinted element and labels */
     function Hint() {
         var state = "";
@@ -67,25 +92,213 @@ var hints = Object.freeze((function(){
             /* use \x20 instead of ' ' to keep this space during js2h.sh processing */
             l.innerText = this.num + (text.length ? ":\x20" + text.join("\x20") : "");
         };
+
+        /* dispatches a mouse event on the hinted element */
+        this.mouse = function(name) {
+            mouseEvent(this.e, name);
+        };
+
+        /* does what the hint mode requires with the hinted element and returns the result */
+        this.fire = function() {
+            return execute(this.e, false);
+        };
+    }
+
+    /* Stands for a hint that lives in a subframe. The actions are collected and
+     * posted to the frame, that owns the hinted element. */
+    function Remote(child, id, data) {
+        this.child    = child;
+        this.id       = id;
+        this.num      = "";
+        this.text     = String(data.t);
+        this.showText = !!data.st;
+        this.src      = String(data.s);
+        this.img      = !!data.i;
+        this.res      = String(data.r);
+    }
+
+    Remote.prototype = {
+        hide:    function() {send(this, "h");},
+        show:    function() {send(this, "s", this.num);},
+        focus:   function() {send(this, "f");},
+        unfocus: function() {send(this, "u");},
+        mouse:   function(name) {send(this, name === "mouseover" ? "o" : "x");},
+        fire:    function() {send(this, "F"); return this.res;}
+    };
+
+    /* the actions, that a parent frame can ask to be done with a hint */
+    var opmap = {
+        h: function(h) {h.hide();},
+        s: function(h, num) {h.num = String(num); h.show();},
+        f: function(h) {h.focus();},
+        u: function(h) {h.unfocus();},
+        o: function(h) {h.mouse("mouseover");},
+        x: function(h) {h.mouse("mouseout");},
+        F: function(h) {h.fire();}
+    };
+
+    /* Passes a message to the parent or a child frame, with the bridge of the
+     * web process extension. Page scripts can not get at it. */
+    function tell(id, msg) {
+        try {
+            bridge.send(String(id), JSON.stringify(msg));
+        } catch (ex) {
+        }
+    }
+
+    /* the id of the parent frame or an empty string if this frame is not bound */
+    function parentId() {
+        return bridge ? bridge.parent() : "";
+    }
+
+    /* Finds out the ids of the frames of the given windows. The frames are asked
+     * to bind to a token, which is the only thing a page can see. The ones
+     * without this script never answer, they get null after a short while. */
+    function bindFrames(wins, cb) {
+        var ids = [], tokens = [], left = wins.length, timer, done = false;
+
+        function finish() {
+            var i;
+
+            if (done) {
+                return;
+            }
+            done = true;
+            clearTimeout(timer);
+            for (i = 0; i < tokens.length; i++) {
+                delete pending[tokens[i]];
+                if (ids[i] === null) {
+                    bridge.release(tokens[i]);
+                }
+            }
+            cb(ids);
+        }
+
+        if (!bridge || !wins.length) {
+            cb(wins.map(function() {
+                return null;
+            }));
+            return;
+        }
+
+        wins.forEach(function(win, i) {
+            var token = "b" + (++seq) + Math.random().toString(36).slice(2, 10);
+
+            ids[i]         = null;
+            tokens[i]      = token;
+            pending[token] = function(id) {
+                ids[i] = id;
+                if (--left === 0) {
+                    finish();
+                }
+            };
+            bridge.expect(token);
+            try {
+                win.postMessage({vimbHintsBind: token}, "*");
+            } catch (ex) {
+            }
+        });
+        timer = setTimeout(finish, 250);
+    }
+
+    /* a frame has bound to the token */
+    function onbound(token, id) {
+        var f = pending[token];
+
+        if (f) {
+            delete pending[token];
+            f(id);
+        }
+    }
+
+    /* collects an action for the frame of a remote hint */
+    function send(remote, op, arg) {
+        remote.child.ops.push([op, remote.id, arg]);
+    }
+
+    /* posts the collected actions to the subframes */
+    function flush() {
+        var i, c;
+        for (i = 0; i < children.length; i++) {
+            c = children[i];
+            if (c.ops.length) {
+                tell(c.id, {op: "ops", ops: c.ops});
+                c.ops = [];
+            }
+        }
+    }
+
+    /* reports the result of an action, that was not done in the call of the
+     * UI process, to this process */
+    function notify(res) {
+        try {
+            window.webkit.messageHandlers.hints.postMessage(res);
+        } catch (ex) {
+        }
     }
 
     function onresize() {
+        if (isTop) {
+            refresh();
+        } else {
+            tell(parentId(), {op: "inval"});
+        }
+    }
+
+    function listen() {
+        if (!listening) {
+            window.addEventListener("resize", onresize, true);
+            window.addEventListener("scroll", onresize, false);
+            listening = true;
+        }
+    }
+
+    /* recreate the hints, that are out of date after a scroll or resize */
+    function refresh() {
         clear(false);
-        create();
-        show(false);
+        build(false);
+    }
+
+    /* creates the hints and shows them, the result is only returned if it is
+     * already known, else it is reported later */
+    function build(fireLast) {
+        var res, sync = true;
+
+        creating = true;
+        create({left: 0, right: 0, top: 0, bottom: 0}, config.maxHints, function() {
+            creating = false;
+            res = show(fireLast || deferFollow);
+            deferFollow = false;
+            if (deferFire && activeHint) {
+                deferFire = false;
+                res = fire();
+            }
+            deferFire = false;
+            flush();
+            if (!sync && res) {
+                notify(res);
+            }
+        });
+        sync = false;
+
+        return res;
     }
 
     function clear(removeListener) {
         var i, j, doc, e, w = window;
-        if (removeListener && w) {
-            w.removeEventListener("resize", onresize, true);
-            w.removeEventListener("scroll", onresize, false);
-            for (i = 0; i < w.frames.length; i++) {
-                try {
-                    w.frames[i].frameElement.contentDocument.removeEventListener("scroll", onresize, false);
-                } catch (ex) {
-                }
+        flush();
+        for (i = 0; i < children.length; i++) {
+            tell(children[i].id, {op: "clear", rm: removeListener ? 1 : 0});
+        }
+        if (removeListener) {
+            if (listening) {
+                w.removeEventListener("resize", onresize, true);
+                w.removeEventListener("scroll", onresize, false);
+                listening = false;
             }
+            active      = false;
+            deferFollow = false;
+            deferFire   = false;
         }
         for (i = 0; i < docs.length; i++) {
             doc = docs[i];
@@ -97,176 +310,432 @@ var hints = Object.freeze((function(){
             }
             doc.div.parentNode.removeChild(doc.div);
         }
+        /* answers of a creation in progress are not wanted anymore */
+        epoch++;
+        wait = undefined;
+        clearTimeout(timer);
+        creating   = false;
         docs       = [];
         hints      = [];
+        children   = [];
         validHints = [];
+        activeHint = undefined;
         filterText = "";
         filterKeys = "";
     }
 
-    function create() {
-        var count = 0;
+    /* Collects the hints of the document of the given window. The offsets are
+     * the parts of the window, that are hidden by the parent frames. Returns the
+     * visible frames of the document with the offsets to hand over to them. */
+    function collect(win, offsets, budget) {
+        var frames = [], list, i, rect, f;
 
-        function helper(win, offsets) {
-            /* document may be undefined for frames out of the same origin */
-            /* policy and will break the whole code - so we check this before */
-            if (typeof win.document == "undefined") {
-                return;
+        offsets        = {left: offsets.left, right: win.innerWidth - offsets.right, top: offsets.top, bottom: win.innerHeight - offsets.bottom};
+
+        /* checks if given elemente is in viewport and visible */
+        function isVisible(e) {
+            if (typeof e == "undefined") {
+                return false;
+            }
+            var rect = e.getBoundingClientRect();
+            if (!rect ||
+                rect.top >= offsets.bottom || rect.bottom <= offsets.top ||
+                rect.left >= offsets.right || rect.right <= offsets.left
+            ) {
+                return false;
             }
 
-            offsets        = offsets || {left: 0, right: 0, top: 0, bottom: 0};
-            offsets.right  = win.innerWidth  - offsets.right;
-            offsets.bottom = win.innerHeight - offsets.bottom;
-
-            /* checks if given elemente is in viewport and visible */
-            function isVisible(e) {
-                if (typeof e == "undefined") {
+            if ((!rect.width || !rect.height) && (e.textContent || !e.name)) {
+                var arr   = Array.prototype.slice.call(e.childNodes);
+                var check = function(e) {
+                    return e instanceof Element
+                        && e.style.float != "none"
+                        && isVisible(e);
+                };
+                if (!arr.some(check)) {
                     return false;
                 }
-                var rect = e.getBoundingClientRect();
-                if (!rect ||
-                    rect.top >= offsets.bottom || rect.bottom <= offsets.top ||
-                    rect.left >= offsets.right || rect.right <= offsets.left
-                ) {
-                    return false;
-                }
-
-                if ((!rect.width || !rect.height) && (e.textContent || !e.name)) {
-                    var arr   = Array.prototype.slice.call(e.childNodes);
-                    var check = function(e) {
-                        return e instanceof Element
-                            && e.style.float != "none"
-                            && isVisible(e);
-                    };
-                    if (!arr.some(check)) {
-                        return false;
-                    }
-                }
-
-                var s = win.getComputedStyle(e, null);
-                return s.display !== "none" && s.visibility == "visible";
             }
 
-            var doc       = win.document,
-                res       = xpath(doc, config.xpath),
-                /* generate basic hint element which will be cloned and updated later */
-                labelTmpl = doc.createElement("span"),
-                e, i;
+            var s = win.getComputedStyle(e, null);
+            return s.display !== "none" && s.visibility == "visible";
+        }
 
-            labelTmpl.setAttribute(attr, "label");
+        var doc       = win.document,
+            res       = xpath(doc, config.xpath),
+            /* generate basic hint element which will be cloned and updated later */
+            labelTmpl = doc.createElement("span"),
+            e;
 
-            var containerOffsets = getOffsets(doc),
-                offsetX = containerOffsets[0],
-                offsetY = containerOffsets[1],
-                fragment = doc.createDocumentFragment(),
-                rect, label, text, showText, start = hints.length;
+        labelTmpl.setAttribute(attr, "label");
 
-            /* collect all visible elements in hints array */
-            for (i = 0; i < res.snapshotLength; i++) {
-                e = res.snapshotItem(i);
-                if (!isVisible(e)) {
-                    continue;
-                }
+        var containerOffsets = getOffsets(doc),
+            offsetX = containerOffsets[0],
+            offsetY = containerOffsets[1],
+            fragment = doc.createDocumentFragment(),
+            label, text, showText, start = hints.length;
 
-                rect  = e.getClientRects()[0];
-                if (!rect) {
-                    continue;
-                }
-
-                count++;
-                label = labelTmpl.cloneNode(false);
-
-                label.style.display = "none";
-                label.style.left    = Math.max(rect.left - 4, 0) + "px";
-                label.style.top     = Math.max(rect.top - 4, 0) + "px";
-
-                /* create the hint label with number/letters */
-                /* if hinted element is an image - show title or alt of the image in hint label */
-                /* this allows to see how to filter for the image */
-                text = "";
-                showText = false;
-                if (e instanceof HTMLImageElement) {
-                    text     = e.title || e.alt;
-                    showText = true;
-                } else if (e.firstElementChild instanceof HTMLImageElement && /^\s*$/.test(e.textContent)) {
-                    text     = e.firstElementChild.title || e.firstElementChild.alt;
-                    showText = true;
-                } else if (e instanceof HTMLInputElement) {
-                    var type = e.type;
-                    if (type === "image") {
-                        text = e.alt || "";
-                    } else if (e.value && type !== "password") {
-                        text     = e.value;
-                        showText = (type === "radio" || type === "checkbox");
-                    }
-                } else if (e instanceof HTMLSelectElement) {
-                    if (e.selectedIndex >= 0) {
-                        text = e.item(e.selectedIndex).text;
-                    }
-                } else {
-                    text = e.textContent;
-                }
-                /* add the hint class to the hinted element */
-                fragment.appendChild(label);
-                e.setAttribute(attr, "hint");
-
-                hints.push({
-                    e:         e,
-                    label:     label,
-                    text:      text,
-                    showText:  showText,
-                    __proto__: new Hint
-                });
-
-                if (count >= config.maxHints) {
-                    break;
-                }
+        /* collect all visible elements in hints array */
+        for (i = 0; i < res.snapshotLength; i++) {
+            e = res.snapshotItem(i);
+            if (!isVisible(e)) {
+                continue;
             }
 
-            /* append the fragment to the document */
-            var hDiv = doc.createElement("div");
-            hDiv.setAttribute(attr, "container");
-            hDiv.style.position = "fixed";
-            hDiv.style.top      = "0";
-            hDiv.style.left     = "0";
-            hDiv.style.zIndex   = "2147483647";
-            hDiv.appendChild(fragment);
-            if (doc.body) {
-                doc.body.appendChild(hDiv);
+            rect  = e.getClientRects()[0];
+            if (!rect) {
+                continue;
             }
-            docs.push({
-                doc:   doc,
-                start: start,
-                end:   hints.length - 1,
-                div:   hDiv
+
+            label = labelTmpl.cloneNode(false);
+
+            label.style.display = "none";
+            label.style.left    = Math.max(rect.left - 4, 0) + "px";
+            label.style.top     = Math.max(rect.top - 4, 0) + "px";
+
+            /* create the hint label with number/letters */
+            /* if hinted element is an image - show title or alt of the image in hint label */
+            /* this allows to see how to filter for the image */
+            text = "";
+            showText = false;
+            if (e instanceof HTMLImageElement) {
+                text     = e.title || e.alt;
+                showText = true;
+            } else if (e.firstElementChild instanceof HTMLImageElement && /^\s*$/.test(e.textContent)) {
+                text     = e.firstElementChild.title || e.firstElementChild.alt;
+                showText = true;
+            } else if (e instanceof HTMLInputElement) {
+                var type = e.type;
+                if (type === "image") {
+                    text = e.alt || "";
+                } else if (e.value && type !== "password") {
+                    text     = e.value;
+                    showText = (type === "radio" || type === "checkbox");
+                }
+            } else if (e instanceof HTMLSelectElement) {
+                if (e.selectedIndex >= 0) {
+                    text = e.item(e.selectedIndex).text;
+                }
+            } else {
+                text = e.textContent;
+            }
+            /* add the hint class to the hinted element */
+            fragment.appendChild(label);
+            e.setAttribute(attr, "hint");
+
+            hints.push({
+                e:         e,
+                label:     label,
+                text:      text,
+                showText:  showText,
+                src:       getSrc(e),
+                img:       e instanceof HTMLImageElement,
+                __proto__: new Hint
             });
 
-            /* recurse into any iframe or frame element */
-            for (i = 0; i < win.frames.length; i++) {
-                try {
-                    var rect, f = win.frames[i], e = f.frameElement;
-                } catch (ex) {
-                    continue;
-                }
-
-                if (isVisible(e)) {
-                    rect = e.getBoundingClientRect();
-                    helper(f, {
-                        left:   Math.max(offsets.left - rect.left, 0),
-                        right:  Math.max(rect.right   - offsets.right, 0),
-                        top:    Math.max(offsets.top  - rect.top, 0),
-                        bottom: Math.max(rect.bottom  - offsets.bottom, 0)
-                    });
-                }
+            if (hints.length - start >= budget) {
+                break;
             }
         }
 
-        helper(window);
+        /* append the fragment to the document */
+        var hDiv = doc.createElement("div");
+        hDiv.setAttribute(attr, "container");
+        hDiv.style.position = "fixed";
+        hDiv.style.top      = "0";
+        hDiv.style.left     = "0";
+        hDiv.style.zIndex   = "2147483647";
+        hDiv.appendChild(fragment);
+        if (doc.body) {
+            doc.body.appendChild(hDiv);
+        }
+        docs.push({
+            doc:   doc,
+            start: start,
+            end:   hints.length - 1,
+            div:   hDiv
+        });
+
+        /* find the iframe and frame elements to create hints within */
+        list = doc.querySelectorAll("iframe,frame");
+        for (i = 0; i < list.length; i++) {
+            f = list[i];
+            if (!f.contentWindow || !isVisible(f)) {
+                continue;
+            }
+            rect = f.getBoundingClientRect();
+            frames.push({
+                win: f.contentWindow,
+                offsets: {
+                    left:   Math.max(offsets.left - rect.left, 0),
+                    right:  Math.max(rect.right   - offsets.right, 0),
+                    top:    Math.max(offsets.top  - rect.top, 0),
+                    bottom: Math.max(rect.bottom  - offsets.bottom, 0)
+                }
+            });
+        }
+
+        return frames;
+    }
+
+    /* Creates the hints of this frame and asks the visible subframes to do the
+     * same. The callback is called, if the hints of all of them are known. */
+    function create(offsets, budget, done) {
+        var frames = collect(window, offsets, budget), ep;
+
+        epoch++;
+        if (!frames.length || hints.length >= budget) {
+            done();
+            return;
+        }
+
+        ep = epoch;
+        bindFrames(frames.map(function(f) {
+            return f.win;
+        }), function(ids) {
+            var i;
+
+            /* the hinting was left or restarted in the meantime */
+            if (ep !== epoch) {
+                return;
+            }
+            children = [];
+            for (i = 0; i < frames.length; i++) {
+                /* frames without the script are not hinted */
+                if (ids[i] !== null) {
+                    children.push({id: ids[i], offsets: frames[i].offsets, ops: [], data: null});
+                }
+            }
+            if (!children.length) {
+                done();
+                return;
+            }
+            wait = {epoch: ep, left: children.length, max: budget - hints.length, done: done};
+            children.forEach(function(c) {
+                tell(c.id, {op: "create", gen: ep, offsets: c.offsets, mode: config.mode, max: wait.max});
+            });
+            /* A frame that does not answer is given up after a while. */
+            timer = setTimeout(finishCreate, 5000);
+        });
+    }
+
+    /* A subframe has told about its hints. */
+    function oncreated(child, msg) {
+        if (!wait || msg.gen !== wait.epoch || child.data || !Array.isArray(msg.hints)) {
+            return;
+        }
+        child.data = msg.hints.slice(0, wait.max);
+        if (--wait.left === 0) {
+            finishCreate();
+        }
+    }
+
+    function finishCreate() {
+        var w = wait, i, j, c;
+
+        if (!w) {
+            return;
+        }
+        wait = undefined;
+        clearTimeout(timer);
+
+        for (i = 0; i < children.length; i++) {
+            c = children[i];
+            for (j = 0; c.data && j < c.data.length; j++) {
+                hints.push(new Remote(c, j, c.data[j] || {}));
+            }
+        }
+        /* the hint count of all frames is limited */
+        if (isTop && hints.length > config.maxHints) {
+            for (i = config.maxHints; i < hints.length; i++) {
+                hints[i].hide();
+            }
+            hints.length = config.maxHints;
+        }
+        w.done();
+    }
+
+    /* the hint data a frame reports to its parent */
+    function describe() {
+        var list = [], i, h;
+        for (i = 0; i < hints.length; i++) {
+            h = hints[i];
+            list.push({
+                t:  h.text,
+                st: h.showText,
+                s:  h.src,
+                i:  h.img,
+                r:  h.e ? execute(h.e, true) : h.res
+            });
+        }
+        return list;
+    }
+
+    /* the parent frame asks to create the hints */
+    function oncreate(msg, parent) {
+        var offsets = msg.offsets || {};
+
+        if (typeof msg.mode !== "string" || msg.mode.length !== 1) {
+            return;
+        }
+        /* start from scratch in case the parent did not clear us before */
+        clear(false);
+        config = modeConfig(msg.mode);
+        config.maxHints = ~~msg.max;
+        active = true;
+        listen();
+        create({
+            left:   +offsets.left   || 0,
+            right:  +offsets.right  || 0,
+            top:    +offsets.top    || 0,
+            bottom: +offsets.bottom || 0
+        }, config.maxHints, function() {
+            tell(parent, {op: "created", gen: msg.gen, hints: describe()});
+        });
+    }
+
+    /* the parent frame asks to do something with the hints */
+    function onops(list) {
+        var i, o;
+        if (!active || !Array.isArray(list)) {
+            return;
+        }
+        for (i = 0; i < list.length; i++) {
+            o = list[i];
+            if (Array.isArray(o) && Object.prototype.hasOwnProperty.call(opmap, o[0]) && hints[o[1]]) {
+                opmap[o[0]](hints[o[1]], o[2]);
+            }
+        }
+        flush();
+    }
+
+    /* the text field of this frame the user types into, if there is one */
+    function focusedField() {
+        var a = document.activeElement;
+
+        /* the active element of a frame, that is not focused, is out of date */
+        if (a && (isTop || document.hasFocus()) && (a.nodeName === "INPUT" || a.nodeName === "TEXTAREA")) {
+            return a;
+        }
+    }
+
+    /* Does a step of editing a text field in an external editor: "open" tells
+     * the UI process the text of the focused field, "lock" disables the field
+     * while the editor runs and "close" puts the given text (or none if null)
+     * into the field and enables it again. The frame owning the field does it,
+     * the others pass the command on to all their subframes. */
+    function edit(cmd, token, text) {
+        var field, list, wins, i;
+
+        token = String(token);
+        if (cmd === "open") {
+            if ((field = focusedField())) {
+                fields[token] = field;
+                notify("EDIT:" + token + ":" + field.value);
+                return;
+            }
+        } else if ((field = fields[token])) {
+            if (cmd === "lock") {
+                field.disabled = true;
+            } else if (cmd === "close") {
+                if (typeof text === "string") {
+                    field.value = text;
+                }
+                field.disabled = false;
+                field.focus();
+                delete fields[token];
+            }
+            return;
+        }
+
+        list = document.querySelectorAll("iframe,frame");
+        wins = [];
+        for (i = 0; i < list.length; i++) {
+            if (list[i].contentWindow) {
+                wins.push(list[i].contentWindow);
+            }
+        }
+        bindFrames(wins, function(ids) {
+            var j;
+            for (j = 0; j < ids.length; j++) {
+                if (ids[j] !== null) {
+                    tell(ids[j], {op: "edit", cmd: cmd, token: token, text: text === undefined ? null : text});
+                }
+            }
+        });
+    }
+
+    /* a window posted a message, that is about to bind this frame to its parent */
+    function onmessage(e) {
+        var msg = e.data;
+
+        if (bridge && !isTop && e.source === window.parent && msg && typeof msg === "object"
+                && typeof msg.vimbHintsBind === "string") {
+            bridge.bind(msg.vimbHintsBind);
+        }
+    }
+
+    /* Handles a message from the bridge. The sender is the id of the frame that
+     * sent it, which is only the parent or a child, or empty for the bridge. */
+    function recv(from, text) {
+        var msg, i;
+
+        try {
+            msg = JSON.parse(text);
+        } catch (ex) {
+            return;
+        }
+        if (!msg || typeof msg !== "object") {
+            return;
+        }
+
+        if (from === "") {
+            if (msg.op === "bound" && typeof msg.token === "string" && typeof msg.id === "string") {
+                onbound(msg.token, msg.id);
+            }
+        } else if (!isTop && from === parentId()) {
+            if (msg.op === "create") {
+                oncreate(msg, from);
+            } else if (msg.op === "ops") {
+                onops(msg.ops);
+            } else if (msg.op === "clear") {
+                clear(!!msg.rm);
+            } else if (msg.op === "edit" && typeof msg.cmd === "string" && typeof msg.token === "string"
+                    && (msg.text === null || typeof msg.text === "string")) {
+                edit(msg.cmd, msg.token, msg.text);
+            }
+        } else {
+            for (i = 0; i < children.length; i++) {
+                if (children[i].id === from) {
+                    if (msg.op === "created") {
+                        oncreated(children[i], msg);
+                    } else if (msg.op === "inval" && active) {
+                        onresize();
+                    }
+                    return;
+                }
+            }
+        }
     }
 
     function show(fireLast) {
+        var res;
+
+        res = showHints(fireLast);
+        flush();
+
+        return res;
+    }
+
+    function showHints(fireLast) {
         var i, hint, newIdx,
             matcher = getMatcher(filterText);
+
+        /* the hints are not known yet, they are shown if they are created */
+        if (creating) {
+            deferFollow = deferFollow || fireLast;
+            return;
+        }
 
         var hintCount  = 0,
             candidates = [];
@@ -336,7 +805,13 @@ var hints = Object.freeze((function(){
     }
 
     function focus(back) {
-        var idx = validHints.indexOf(activeHint);
+        var idx = validHints.indexOf(activeHint), res;
+
+        /* the hints are not known yet */
+        if (creating) {
+            return "";
+        }
+
         /* previous active hint not found */
         if (idx < 0) {
             idx = 0;
@@ -351,21 +826,27 @@ var hints = Object.freeze((function(){
                 idx = 0;
             }
         }
-        return focusHint(idx);
+        res = focusHint(idx);
+        flush();
+
+        return res;
     }
 
     function fire() {
+        var res;
+
+        if (creating) {
+            /* fire as soon as the hints are shown */
+            deferFire = true;
+            return "";
+        }
+
         if (!activeHint) {
             return "ERROR:";
         }
 
-        var e = activeHint.e,
-            res;
-
         /* process form actions like focus toggling inputs */
-        if (config.handleForm) {
-            res = handleForm(e);
-        }
+        res = activeHint.fire();
 
         if (config.keepOpen) {
             /* reset the hint-keys filter */
@@ -378,7 +859,7 @@ var hints = Object.freeze((function(){
              * focuses the first hint as a fresh starting point. */
             if (activeHint) {
                 activeHint.unfocus();
-                mouseEvent(activeHint.e, "mouseout");
+                activeHint.mouse("mouseout");
             }
             activeHint = undefined;
 
@@ -387,31 +868,51 @@ var hints = Object.freeze((function(){
             clear(true);
         }
 
-        return res || config.action(e);
+        return res;
     }
 
-    /* focus or toggle form fields */
-    function handleForm(e) {
+    /* Focus or toggle form fields. With dry only the result is returned, the
+     * element is left untouched. */
+    function handleForm(e, dry) {
         var tag  = e.nodeName.toLowerCase(),
             type = e.type || "";
 
         if (tag === "input" || tag === "textarea" || tag === "select") {
             if (type === "radio" || type === "checkbox") {
-                e.focus();
-                e.click();
+                if (!dry) {
+                    e.focus();
+                    e.click();
+                }
                 return "DONE:";
             }
             if (type === "submit" || type === "reset" || type  === "button" || type === "image") {
-                e.click();
+                if (!dry) {
+                    e.click();
+                }
                 return "DONE:";
             }
-            e.focus();
+            if (!dry) {
+                e.focus();
+            }
             return "INSERT:";
         }
         if (tag === "iframe" || tag === "frame") {
-            e.focus();
+            if (!dry) {
+                e.focus();
+            }
             return "DONE:";
         }
+    }
+
+    /* Does what the hint mode requires with the element and returns the result
+     * for the UI process. With dry the element is left untouched. */
+    function execute(e, dry) {
+        var res;
+
+        if (config.handleForm) {
+            res = handleForm(e, dry);
+        }
+        return res || config.action(e, dry);
     }
 
     /* internal used methods */
@@ -434,15 +935,14 @@ var hints = Object.freeze((function(){
         /* reset previous focused hint */
         if (activeHint) {
             activeHint.unfocus();
-            mouseEvent(activeHint.e, "mouseout");
+            activeHint.mouse("mouseout");
         }
         /* get the new active hint */
         if ((activeHint = validHints[newIdx])) {
-            var e = activeHint.e;
             activeHint.focus();
-            mouseEvent(e, "mouseover");
+            activeHint.mouse("mouseover");
 
-            return "OVER:" + (e instanceof HTMLImageElement ? "I:" : "A:") + getSrc(e);
+            return "OVER:" + (activeHint.img ? "I:" : "A:") + activeHint.src;
         }
     }
 
@@ -468,13 +968,47 @@ var hints = Object.freeze((function(){
         );
     }
 
-    function allFrames(win) {
-        var i, f, frames = [win];
-        for (i = 0; i < win.frames.length; i++) {
-            frames.push(win.frames[i].frameElement);
+    /* the xpath and the action of a hint mode */
+    function modeConfig(mode) {
+        var prop,
+            cfg = {mode: mode},
+            /* holds the xpaths for the different modes */
+            xpathmap = {
+                otY:     "//*[@href] | //*[@onclick or @tabindex or @class='lk' or @role='link' or @role='button'] | //input[not(@type='hidden' or @disabled or @readonly)] | //textarea[not(@disabled or @readonly)] | //button | //select | //summary",
+                k:       "//div",
+                e:       "//input[not(@type) or @type='text'] | //textarea",
+                iI:      "//img[@src]",
+                OpPsTxy: "//*[@href] | //img[@src and not(ancestor::a)] | //iframe[@src]"
+            },
+            /* holds the actions to perform on hint fire */
+            actionmap = {
+                k:          function(e, dry) {if (!dry) {e.remove();} return "DONE:";},
+                ot:         function(e, dry) {if (!dry) {open(e);} return "DONE:";},
+                eiIOpPsTxy: function(e) {return "DATA:" + getSrc(e);},
+                Y:          function(e) {return "DATA:" + (e.textContent || "");}
+            };
+
+        /* handle forms only useful when there are form fields in xpath */
+        /* don't handle form for Y to allow to yank form filed content */
+        /* instead of switching to input mode */
+        cfg.handleForm = ("eot".indexOf(mode) >= 0);
+
+        for (prop in xpathmap) {
+            if (prop.indexOf(mode) >= 0) {
+                cfg.xpath = xpathmap[prop];
+                break;
+            }
         }
-        return frames;
+        for (prop in actionmap) {
+            if (prop.indexOf(mode) >= 0) {
+                cfg.action = actionmap[prop];
+                break;
+            }
+        }
+
+        return cfg;
     }
+
     function _labeler(keys, sameLength) {
         var kl  = keys.length,
             /* Avoid don't consider the hint keys to be numeric in case the */
@@ -533,63 +1067,24 @@ var hints = Object.freeze((function(){
         };
     }
 
+    window.addEventListener("message", onmessage, false);
+
     /* the api */
     return {
+        recv: recv,
         init: function(mode, keepOpen, maxHints, hintKeys, followLast, keysSameLength) {
-            var prop,
-                /* holds the xpaths for the different modes */
-                xpathmap = {
-                    otY:     "//*[@href] | //*[@onclick or @tabindex or @class='lk' or @role='link' or @role='button'] | //input[not(@type='hidden' or @disabled or @readonly)] | //textarea[not(@disabled or @readonly)] | //button | //select | //summary",
-                    k:       "//div",
-                    e:       "//input[not(@type) or @type='text'] | //textarea",
-                    iI:      "//img[@src]",
-                    OpPsTxy: "//*[@href] | //img[@src and not(ancestor::a)] | //iframe[@src]"
-                },
-                /* holds the actions to perform on hint fire */
-                actionmap = {
-                    k:          function(e) {e.remove(); return "DONE:";},
-                    ot:         function(e) {open(e); return "DONE:";},
-                    eiIOpPsTxy: function(e) {return "DATA:" + getSrc(e);},
-                    Y:          function(e) {return "DATA:" + (e.textContent || "");}
-                };
+            config = modeConfig(mode);
+            config.maxHints       = maxHints;
+            config.keepOpen       = keepOpen;
+            config.hintKeys       = hintKeys;
+            config.followLast     = followLast;
+            config.keysSameLength = keysSameLength;
+            config.getHintLabeler = _labeler(hintKeys, keysSameLength);
 
-            config = {
-                maxHints:   maxHints,
-                keepOpen:   keepOpen,
-                /* handle forms only useful when there are form fields in xpath */
-                /* don't handle form for Y to allow to yank form filed content */
-                /* instead of switching to input mode */
-                handleForm:     ("eot".indexOf(mode) >= 0),
-                hintKeys:       hintKeys,
-                followLast:     followLast,
-                keysSameLength: keysSameLength,
-                getHintLabeler: _labeler(hintKeys, keysSameLength)
-            };
+            active = true;
+            listen();
 
-            for (prop in xpathmap) {
-                if (prop.indexOf(mode) >= 0) {
-                    config.xpath = xpathmap[prop];
-                    break;
-                }
-            }
-            for (prop in actionmap) {
-                if (prop.indexOf(mode) >= 0) {
-                    config.action = actionmap[prop];
-                    break;
-                }
-            }
-
-            window.addEventListener("resize", onresize, true);
-            window.addEventListener("scroll", onresize, false);
-            for (var i = 0; i < window.frames.length; i++) {
-                try {
-                    window.frames[i].frameElement.contentDocument.addEventListener("scroll", onresize, false);
-                } catch (ex) {
-                }
-            }
-
-            create();
-            return show(true);
+            return build(true);
         },
         filter: function(text) {
             /* remove previously set hint-keys filters to make the filter */
@@ -614,5 +1109,6 @@ var hints = Object.freeze((function(){
         clear: clear,
         fire:  fire,
         focus: focus,
+        edit:  edit,
     };
 })());

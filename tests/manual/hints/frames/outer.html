@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!--
+  Hinting within frames out of the same origin.
+
+  Serve this directory twice, so the pages are on different origins:
+
+    python3 -m http.server 8081 &
+    python3 -m http.server 8082 &
+
+  Open http://127.0.0.1:8081/outer.html and start hinting with `f`. There must
+  be hints on the links, the input and the checkbox in the frame from port
+  8082 and on the links and the input in the frame within that frame, which is
+  from port 8081 again. Fire a hint within a frame, it must act in that frame.
+  Scroll within the frames, the hints must follow.
+
+  Set editor-command to an editor and hint an input with `;e`, in the page and
+  in the frames. The editor must open with the text of the input and the
+  edited text must end up in that input.
+-->
+<html>
+<head>
+<title>hints in frames: outer</title>
+</head>
+<body>
+  <p><a href="#outer">outer link</a> <input type="text" value="outer input"></p>
+  <p>
+    The frame below is empty unless this directory is served on the ports 8081
+    and 8082. Start the servers in this directory first:
+  </p>
+  <pre>python3 -m http.server 8081 &amp;
+python3 -m http.server 8082 &amp;</pre>
+  <iframe src="http://127.0.0.1:8082/inner.html" width="500" height="300"></iframe>
+  <p><a href="#outer2">outer link below</a></p>
+</body>
+</html>

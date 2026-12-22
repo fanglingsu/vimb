@@ -29,7 +29,12 @@
 #include "map.h"
 #include "util.h"
 #include "normal.h"
-#include "ext-proxy.h"
+#include "scripts/scripts.h"
+
+/* Maximum time in milliseconds to wait for the web process to answer. */
+#define HINTS_EVAL_TIMEOUT 3000
+/* Time in milliseconds to keep JavaScript enabled after the hints are cleared. */
+#define HINTS_JS_RESTORE_DELAY 300
 
 static struct {
     char           mode;      /* mode identifying char - that last char of the hint prompt */
@@ -41,15 +46,28 @@ static struct {
     gboolean       allow_javascript;
     guint          timeout_id;
     Client         *timeout_client; /* client the pending timeout fires on */
+    guint          restore_id;      /* pending restore of the JavaScript setting */
+    Client         *restore_client; /* client the setting is restored on */
 } hints;
+
+/* Data of a synchronous evaluation. It is heap allocated, because the result
+ * may arrive after the caller gave up waiting. */
+typedef struct {
+    char     *value;
+    gboolean done;
+    gboolean timed_out;
+    gboolean abandoned;     /* caller does no longer wait, callback frees data */
+} HintsEval;
 
 extern struct Vimb vb;
 
 static gboolean call_hints_function(Client *c, const char *func, const char* args,
         gboolean sync);
-static void on_hint_function_finished_usermessage(GObject *source_object,
+static char *eval_script_sync(Client *c, const char *js);
+static void on_hint_function_finished(GObject *source_object,
         GAsyncResult *result, gpointer user_data);
-static gboolean hint_function_check_result(Client *c, GVariant *return_value);
+static void restore_javascript(void);
+static gboolean restore_javascript_cb(gpointer data);
 static void fire_timeout(Client *c, gboolean on);
 static gboolean fire_cb(gpointer data);
 
@@ -128,8 +146,11 @@ void hints_clear(Client *c)
         if (!hints.allow_open_win) {
             g_object_set(G_OBJECT(setting), "javascript-can-open-windows-automatically", hints.allow_open_win, NULL);
         }
+        /* The frames need JavaScript for a while to remove their hints and to
+         * fire the hinted element. */
         if (!hints.allow_javascript) {
-            g_object_set(G_OBJECT(setting), "enable-javascript", hints.allow_javascript, NULL);
+            hints.restore_client = c;
+            hints.restore_id = g_timeout_add(HINTS_JS_RESTORE_DELAY, restore_javascript_cb, NULL);
         }
     }
 }
@@ -145,6 +166,37 @@ void hints_cleanup(Client *c)
         hints.timeout_id = 0;
         hints.timeout_client = NULL;
     }
+    if (hints.restore_id && hints.restore_client == c) {
+        g_source_remove(hints.restore_id);
+        hints.restore_id = 0;
+        hints.restore_client = NULL;
+    }
+}
+
+/**
+ * Disable JavaScript again that was enabled for the hinting, if the user has
+ * it turned off. It is also done early if there is a delayed restore pending.
+ */
+static void restore_javascript(void)
+{
+    if (hints.restore_id) {
+        g_source_remove(hints.restore_id);
+        hints.restore_id = 0;
+        g_object_set(G_OBJECT(webkit_web_view_get_settings(hints.restore_client->webview)),
+                "enable-javascript", FALSE, NULL);
+        hints.restore_client = NULL;
+    }
+}
+
+static gboolean restore_javascript_cb(gpointer data)
+{
+    /* The source is removed by returning FALSE. */
+    g_object_set(G_OBJECT(webkit_web_view_get_settings(hints.restore_client->webview)),
+            "enable-javascript", FALSE, NULL);
+    hints.restore_id     = 0;
+    hints.restore_client = NULL;
+
+    return G_SOURCE_REMOVE;
 }
 
 /**
@@ -190,6 +242,9 @@ void hints_create(Client *c, const char *input)
         }
 
         WebKitSettings *setting = webkit_web_view_get_settings(c->webview);
+
+        /* a delayed restore of the last hinting would be taken for the setting */
+        restore_javascript();
 
         /* before we enable JavaScript to open new windows, we save the actual
          * value to be able restore it after hints where fired */
@@ -339,67 +394,154 @@ gboolean hints_parse_prompt(const char *prompt, char *mode, gboolean *is_gmode)
     return res;
 }
 
+/**
+ * Runs the script in the script world of the hints script and ignores its
+ * result.
+ */
+void hints_run(Client *c, const char *js)
+{
+    webkit_web_view_evaluate_javascript(c->webview, js, -1, HINTS_SCRIPT_WORLD,
+        NULL, NULL, NULL, NULL);
+}
+
 static gboolean call_hints_function(Client *c, const char *func, const char* args,
         gboolean sync)
 {
     char *jscode;
+    char *value;
     /* Default value is only return in case of async call. */
     gboolean success = TRUE;
 
     jscode = g_strdup_printf("hints.%s(%s);", func, args);
     if (sync) {
-        GVariant *result;
-        result  = ext_proxy_eval_script_sync(c, jscode);
-        success = hint_function_check_result(c, result);
-        if (result) {
-            g_variant_unref(result);
-        }
+        value   = eval_script_sync(c, jscode);
+        success = hints_handle_result(c, value);
+        g_free(value);
     } else {
-        /* WebKitGTK 6.0: Use WebKitUserMessage callback */
-        ext_proxy_eval_script(c, jscode, (GAsyncReadyCallback)on_hint_function_finished_usermessage);
+        webkit_web_view_evaluate_javascript(c->webview, jscode, -1,
+            HINTS_SCRIPT_WORLD, NULL, NULL, on_hint_function_finished, c);
     }
     g_free(jscode);
 
     return success;
 }
 
-/* WebKitGTK 6.0: New callback for WebKitUserMessage replies */
-static void on_hint_function_finished_usermessage(GObject *source_object,
-        GAsyncResult *result, gpointer user_data)
+/**
+ * Get the string a finished evaluation returned. Returns NULL on failure.
+ * Anything but a string is turned into an empty string.
+ */
+static char *eval_result_string(WebKitWebView *webview, GAsyncResult *result)
 {
-    Client *c = (Client *)user_data;
-    WebKitWebView *webview = WEBKIT_WEB_VIEW(source_object);
     GError *error = NULL;
-    WebKitUserMessage *reply;
-    GVariant *reply_params;
+    JSCValue *value;
+    char *str = NULL;
 
-    reply = webkit_web_view_send_message_to_page_finish(webview, result, &error);
+    value = webkit_web_view_evaluate_javascript_finish(webview, result, &error);
     if (error) {
         g_warning("Hint function failed: %s", error->message);
         g_error_free(error);
-        return;
+    } else {
+        str = (value && jsc_value_is_string(value))
+            ? jsc_value_to_string(value)
+            : g_strdup("");
     }
+    g_clear_object(&value);
 
-    if (reply) {
-        reply_params = webkit_user_message_get_parameters(reply);
-        hint_function_check_result(c, reply_params);
-        g_object_unref(reply);
+    return str;
+}
+
+static void on_hint_function_finished(GObject *source_object,
+        GAsyncResult *result, gpointer user_data)
+{
+    Client *c = (Client *)user_data;
+    Client *p;
+    char *value;
+
+    value = eval_result_string(WEBKIT_WEB_VIEW(source_object), result);
+
+    /* The tab might be closed in the meantime. */
+    for (p = vb.clients; p; p = p->next) {
+        if (p == c) {
+            break;
+        }
+    }
+    if (p && value && (p->mode->flags & FLAG_HINTING)) {
+        /* A result that arrives after the hinting was left is outdated. */
+        hints_handle_result(c, value);
+    }
+    g_free(value);
+}
+
+static void on_hint_function_finished_sync(GObject *source_object,
+        GAsyncResult *result, gpointer user_data)
+{
+    HintsEval *data = (HintsEval *)user_data;
+
+    data->value = eval_result_string(WEBKIT_WEB_VIEW(source_object), result);
+    data->done  = TRUE;
+    if (data->abandoned) {
+        g_free(data->value);
+        g_free(data);
     }
 }
 
-
-static gboolean hint_function_check_result(Client *c, GVariant *return_value)
+static gboolean on_hint_function_timeout(gpointer user_data)
 {
-    gboolean success = FALSE;
-    char *value = NULL;
+    ((HintsEval *)user_data)->timed_out = TRUE;
 
-    if (!return_value) {
-        goto error;
+    return G_SOURCE_REMOVE;
+}
+
+/**
+ * Evaluate the script in the script world of the hints and wait for the result.
+ * The main loop is iterated while waiting, but after HINTS_EVAL_TIMEOUT we give
+ * up, so a hanging web process does not freeze the UI. The client is kept alive
+ * while waiting, see tab_free().
+ *
+ * Returns the result as newly allocated string or NULL on failure.
+ */
+static char *eval_script_sync(Client *c, const char *js)
+{
+    HintsEval *data;
+    char *value = NULL;
+    guint timeout_id;
+
+    data = g_new0(HintsEval, 1);
+    webkit_web_view_evaluate_javascript(c->webview, js, -1, HINTS_SCRIPT_WORLD,
+        NULL, NULL, on_hint_function_finished_sync, data);
+
+    timeout_id = g_timeout_add(HINTS_EVAL_TIMEOUT, on_hint_function_timeout, data);
+    c->state.sync_waits++;
+    while (!data->done && !data->timed_out) {
+        g_main_context_iteration(NULL, TRUE);
+    }
+    c->state.sync_waits--;
+
+    if (data->done) {
+        if (!data->timed_out) {
+            g_source_remove(timeout_id);
+        }
+        value = data->value;
+        g_free(data);
+    } else {
+        g_warning("Timeout while waiting for the web process to evaluate a hint function");
+        data->abandoned = TRUE;
     }
 
-    g_variant_get(return_value, "(bs)", &success, &value);
-    if (!success || !strncmp(value, "ERROR:", 6)) {
-        goto error;
+    return value;
+}
+
+/**
+ * Handle the result of a hint function. It is the return value of the function
+ * or, if the result was not known by then, it is sent by the script later.
+ *
+ * Returns FALSE if the result is an error or missing.
+ */
+gboolean hints_handle_result(Client *c, char *value)
+{
+    if (!value || !strncmp(value, "ERROR:", 6)) {
+        vb_statusbar_show_hover_url(c, LINK_TYPE_NONE, NULL);
+        return FALSE;
     }
     if (!strncmp(value, "OVER:", 5)) {
         /* If focused elements src is given fire mouse-target-changed signal
@@ -495,13 +637,7 @@ static gboolean hint_function_check_result(Client *c, GVariant *return_value)
         }
     }
 
-    g_free(value);
     return TRUE;
-
-error:
-    g_free(value);
-    vb_statusbar_show_hover_url(c, LINK_TYPE_NONE, NULL);
-    return FALSE;
 }
 
 static void fire_timeout(Client *c, gboolean on)
