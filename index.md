@@ -7,6 +7,9 @@ nav_title: home
 ---
 
 # vimb - the vim like browser
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![Latest Release](https://img.shields.io/github/release/fanglingsu/vimb.svg?style=flat)](https://github.com/fanglingsu/vimb/releases/latest)
+
 [Vimb][vimb] is a fast and lightweight vim like web browser based on the
 webkit web browser engine and the GTK toolkit. Vimb is modal like the great
 vim editor and also easily configurable during runtime. Vimb is mostly
