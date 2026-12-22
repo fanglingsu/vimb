@@ -1,20 +1,49 @@
 <!DOCTYPE html>
 <!--
-  Hinting within frames out of the same origin.
+  Hinting within frames, same-origin, cross-origin, nested and hidden.
 
   Serve this directory twice, so the pages are on different origins:
 
     python3 -m http.server 8081 &
     python3 -m http.server 8082 &
 
-  Open http://127.0.0.1:8081/outer.html and start hinting with `f`. There must
-  be hints on the links, the input and the checkbox in the frame from port
-  8082 and on the links and the input in the frame within that frame, which is
-  from port 8081 again. Fire a hint within a frame, it must act in that frame.
-  Scroll within the frames, the hints must follow.
+  Open http://127.0.0.1:8081/outer.html and start hinting with `f`.
+
+  What you should observe, case by case:
+
+  - Top document: hints on the three links (two plain outer links and the
+    mid-session navigation control) and on the outer input.
+  - inner.html frame (http://127.0.0.1:8082): hints on the inner link, the
+    inner input and the inner checkbox, cross-origin with the top document.
+  - Nested leaf.html frame inside inner.html (http://127.0.0.1:8081): hints on
+    its 30 links, its text input and its textarea; same origin as the top
+    document but reached through the cross-origin inner frame.
+  - empty.html frame (150x150, port 8081): zero hints inside it, and hinting
+    still completes for the rest of the page.
+  - Clipped leaf.html frame (800px tall inside a 120px overflow:hidden div):
+    only the top 120px slice of the frame is visible; hint labels for elements
+    in that slice show up on the elements, and scrolling leaf.html inside the
+    frame moves labels into and out of the visible slice.
+  - display:none frame: NO hints anywhere inside it; the frame is skipped.
+  - srcdoc sandboxed frame (sandbox="allow-same-origin", no allow-scripts, so
+    the hints script cannot run in it and it never answers): the non-answering
+    frame is dropped after the short bind timeout; hinting still finishes
+    within about 5 seconds and the rest of the page remains hintable.
+  - Border/padding leaf.html frame (iframe with border: 20px solid #333 inside
+    a wrapper div with padding: 10px): hints inside it sit on the hinted
+    controls with the 20px border and 10px padding accounted for, also while
+    scrolling leaf.html inside the frame.
+  - Scroll within any leaf.html frame (it is taller than the frames showing it):
+    hint labels must follow the scroll position.
+  - Mid-session navigation: activate the "navigate inner frame to leaf.html"
+    link in the top document. The inner frame (8082/inner.html) is replaced by
+    8081/leaf.html; pressing `f` then hints the links, input and textarea of
+    that newly loaded document, and `;e` can edit a field before and after the
+    navigation.
 
   Set editor-command to an editor and hint an input with `;e`, in the page and
-  in the frames. The editor must open with the text of the input and the
+  in the frames, including a field in the frame navigated mid-session by the
+  control link above. The editor must open with the text of the input and the
   edited text must end up in that input.
 -->
 <html>
@@ -24,12 +53,37 @@
 <body>
   <p><a href="#outer">outer link</a> <input type="text" value="outer input"></p>
   <p>
-    The frame below is empty unless this directory is served on the ports 8081
+    The frames below are empty unless this directory is served on the ports 8081
     and 8082. Start the servers in this directory first:
   </p>
   <pre>python3 -m http.server 8081 &amp;
 python3 -m http.server 8082 &amp;</pre>
-  <iframe src="http://127.0.0.1:8082/inner.html" width="500" height="300"></iframe>
+
+  <p>Cross-origin inner.html frame with nested same-origin leaf.html:</p>
+  <iframe name="innerframe" src="http://127.0.0.1:8082/inner.html" width="500" height="300"></iframe>
+
+  <p>Zero-hint frame (empty.html, heading and paragraph only):</p>
+  <iframe src="http://127.0.0.1:8081/empty.html" width="150" height="150"></iframe>
+
+  <p>Partially clipped same-origin frame (800px tall inside a 120px overflow:hidden div):</p>
+  <div style="overflow: hidden; height: 120px">
+    <iframe src="http://127.0.0.1:8081/leaf.html" width="400" height="800"></iframe>
+  </div>
+
+  <p>Hidden frame that must produce no hints:</p>
+  <iframe src="http://127.0.0.1:8081/leaf.html" width="400" height="200" style="display: none"></iframe>
+
+  <p>Sandboxed srcdoc frame without allow-scripts (never answers):</p>
+  <iframe sandbox="allow-same-origin" width="300" height="100" srcdoc="&lt;p&gt;&lt;a href=&quot;#never&quot;&gt;never answered link&lt;/a&gt; and more text&lt;/p&gt;"></iframe>
+
+  <p>Frame with border and padding (border on the iframe, padding on the wrapper):</p>
+  <div style="padding: 10px">
+    <iframe src="http://127.0.0.1:8081/leaf.html" width="400" height="200" style="border: 20px solid #333"></iframe>
+  </div>
+
+  <p>Mid-session navigation control for the inner.html frame (top-document link with target):</p>
+  <p><a href="http://127.0.0.1:8081/leaf.html" target="innerframe">navigate inner frame to leaf.html</a></p>
+
   <p><a href="#outer2">outer link below</a></p>
 </body>
 </html>
