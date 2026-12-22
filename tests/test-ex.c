@@ -347,12 +347,15 @@ static void test_bang_not_allowed(void)
 {
     Client *c = new_client();
 
-    /* commands without the bang flag do not take it: the name ends at the
-     * bang and the bang becomes the first char of the arguments */
-    g_assert_cmpint(ex_run_string(c, "nmap! a b", FALSE), ==, CMD_SUCCESS);
-    g_assert_cmpuint(g_slist_length(c->map.list), ==, 1);
-    g_assert_cmpstr(nth_map(c, 0)->in, ==, "!");
-    g_assert_cmpstr(nth_map(c, 0)->mapped, ==, "a b");
+    /* commands without the bang flag reject it and run nothing */
+    g_assert_cmpint(ex_run_string(c, "nmap! a b", FALSE), ==, CMD_ERROR | CMD_KEEPINPUT);
+    g_assert_cmpuint(g_slist_length(c->map.list), ==, 0);
+    g_assert_cmpint(last_echo_type, ==, MSG_ERROR);
+    g_assert_cmpstr(last_echo, ==, "No ! allowed after nmap");
+
+    /* a bang later in the arguments is no bang */
+    g_assert_cmpint(ex_run_string(c, "nmap a !", FALSE), ==, CMD_SUCCESS);
+    g_assert_cmpstr(nth_map(c, 0)->mapped, ==, "!");
     free_client(c);
 }
 
