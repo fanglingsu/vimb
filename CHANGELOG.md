@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [4.1.0]
+
 ### Added
 * Normal mode `{count}gt` switches to the tab with the given number, counted
   from 1
@@ -496,7 +498,8 @@ deprecated and removed in WebKitGTK 6.0.
   cookie file
 * Fixed none POSIX `echo -n` call
 
-[Unreleased]: https://github.com/fanglingsu/vimb/compare/4.0.0...master
+[Unreleased]: https://github.com/fanglingsu/vimb/compare/4.1.0...master
+[4.1.0]: https://github.com/fanglingsu/vimb/compare/4.0.0...4.1.0
 [4.0.0]: https://github.com/fanglingsu/vimb/compare/3.7.0...4.0.0
 [3.7.1]: https://github.com/fanglingsu/vimb/compare/3.7.0...3.7.1
 [3.7.0]: https://github.com/fanglingsu/vimb/compare/3.6.0...3.7.0
