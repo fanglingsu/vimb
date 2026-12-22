@@ -28,7 +28,7 @@ nav_title: man
 """
 
 # Characters kramdown would interpret inside running text.
-MD_SPECIAL = re.compile(r"""([\\*_`<>\[\]{}#|~])""")
+MD_SPECIAL = re.compile(r"""([\\*_`<>\[\]{}#|])""")
 # kramdown would turn plain quotes into typographic ones, which is wrong for
 # commands people copy; entities stay literal.
 QUOTES = {'"': "&quot;", "'": "&#39;"}
@@ -299,12 +299,16 @@ class Converter(object):
             self.out.append(self.body_pad(f) + md)
         f.newpara = False
 
-    def paragraph_break(self):
+    def paragraph_break(self, ends_body=False):
+        """Start a new paragraph. .P (ends_body) also leaves the body of the
+        current term, as troff resets the indentation; .sp does not."""
         f = self.frame
         if f.pending:
             return
         self.blank()
         f.newpara = True
+        if ends_body:
+            f.mode = None
 
     def term(self, md, bullet=False):
         f = self.frame
@@ -386,6 +390,9 @@ class Converter(object):
                 self.paragraph_break()
             else:
                 self.plain_line(line)
+        if self.in_ex:
+            warn("missing .EE, closing code block at end of file")
+            self.code_block(self.ex_lines)
         while len(self.frames) > 1:
             self.pop()
         self.finish_pending(self.frame)
@@ -398,7 +405,9 @@ class Converter(object):
             self.text(to_markdown(line))
 
     def macro(self, line):
-        m = re.match(r"\.\s*(\S+)\s*(.*)$", line)
+        m = re.match(r"[.']\s*(\S+)\s*(.*)$", line)
+        if not m:
+            return
         name, rest = m.group(1), m.group(2)
         args = split_args(rest)
         printed = macro_text(name, args)
@@ -426,7 +435,9 @@ class Converter(object):
                 self.term(to_markdown(tag))
             else:
                 self.paragraph_break()
-        elif name in ("P", "PP", "LP", "sp"):
+        elif name in ("P", "PP", "LP"):
+            self.paragraph_break(ends_body=True)
+        elif name == "sp":
             self.paragraph_break()
         elif name == "br":
             if self.out and self.out[-1] and not self.frame.pending:

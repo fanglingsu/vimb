@@ -620,17 +620,17 @@ Standard key mapping commands are provided for these modes *m*:
 **c**
 : Command Line mode: when typing into Vimb&#39;s command line.
 
-    Most keys in key sequences are represented simply by the character that you
-    see on the screen when you type them.
-    However, as a number of these characters have special meanings, and a
-    number of keys have no visual representation, a special notation is required.
+Most keys in key sequences are represented simply by the character that you
+see on the screen when you type them.
+However, as a number of these characters have special meanings, and a
+number of keys have no visual representation, a special notation is required.
 
-    As special key names have the format *\<..\.\>*.
-    The following special keys can be used: \<Left\>, \<Up\>, \<Right\>, \<Down\>
-    for the cursor keys, \<Tab\>, \<Esc\>, \<CR\>, \<Space\>, \<BS\>, \<F1\>-\<F12\> and \<C-A\>-\<C-Z\>.
-    If you want an actual sequence of keys like &quot;\<&quot;, &quot;C&quot;, &quot;R&quot;, &quot;\>&quot; then
-    escape with a backslash: &quot;\<CR\>&quot;. If you want a backslash followed by a special
-    key then use \<Bslash\>.
+As special key names have the format *\<..\.\>*.
+The following special keys can be used: \<Left\>, \<Up\>, \<Right\>, \<Down\>
+for the cursor keys, \<Tab\>, \<Esc\>, \<CR\>, \<Space\>, \<BS\>, \<F1\>-\<F12\> and \<C-A\>-\<C-Z\>.
+If you want an actual sequence of keys like &quot;\<&quot;, &quot;C&quot;, &quot;R&quot;, &quot;\>&quot; then
+escape with a backslash: &quot;\<CR\>&quot;. If you want a backslash followed by a special
+key then use \<Bslash\>.
 
 **:nm\[ap\] \{lhs\} \{rhs\}**
 
@@ -697,7 +697,7 @@ Handlers allow specifying external scripts to handle alternative URI methods.
     \:handler-add magnet=xdg-open %s
     : to open magnet links with xdg-open.
 
-    \:handler-add ftp=urxvt -e wget %s -P \~/ftp-downloads
+    \:handler-add ftp=urxvt -e wget %s -P ~/ftp-downloads
     : to handle ftp downloads via wget.
 
 **:handler-remove handler**
@@ -820,33 +820,33 @@ Autocommands are built with following properties.
 : You can specify a comma separated list of event names.
     No white space can be used in this list.
 
-    Events:
+Events:
 
-    **LoadStarting**
-    : Fired before a new page is going to be opened.
-        No data has been sent or received yet, the load may still fail for transport issues.
+**LoadStarting**
+: Fired before a new page is going to be opened.
+    No data has been sent or received yet, the load may still fail for transport issues.
 
-    **LoadStarted**
-    : Fired if a new page is going to be opened.
-        No data has been received yet, the load may still fail for transport issues.
+**LoadStarted**
+: Fired if a new page is going to be opened.
+    No data has been received yet, the load may still fail for transport issues.
 
-    **LoadCommitted**
-    : Fired if first data chunk has arrived, meaning that the necessary transport
-        requirements are established, and the load is being performed.
-        This is the right event to toggle content related setting
-        like &#39;scripts&#39;, &#39;plugins&#39; and such things.
+**LoadCommitted**
+: Fired if first data chunk has arrived, meaning that the necessary transport
+    requirements are established, and the load is being performed.
+    This is the right event to toggle content related setting
+    like &#39;scripts&#39;, &#39;plugins&#39; and such things.
 
-    **LoadFinished**
-    : Fires when everything that was required to display on the page has been loaded.
+**LoadFinished**
+: Fires when everything that was required to display on the page has been loaded.
 
-    **DownloadStarted**
-    : Fired right after a download is started.
+**DownloadStarted**
+: Fired right after a download is started.
 
-    **DownloadFinished**
-    : Fired if a Vimb managed download is finished.
+**DownloadFinished**
+: Fired if a Vimb managed download is finished.
 
-    **DownloadFailed**
-    : Fired if a Vimb managed download failed.
+**DownloadFailed**
+: Fired if a Vimb managed download failed.
 
 *pat*
 : Comma separated list of patterns, matches in order to check if a autocommand
@@ -913,14 +913,14 @@ Autocommands are built with following properties.
 **:aug\[roup\]! \{name\}**
 : Delete the autocmd group *name*.
 
-    Example:
+Example:
 
-    ```
-    :aug github
-    :  au LoadCommitted * set scripts=off|set cookie-accept=never
-    :  au LoadCommitted http{s,}://github.com/* set scripts=on
-    :aug end
-    ```
+```
+:aug github
+:  au LoadCommitted * set scripts=off|set cookie-accept=never
+:  au LoadCommitted http{s,}://github.com/* set scripts=on
+:aug end
+```
 
 ### Misc
 {:#Misc}
@@ -983,7 +983,7 @@ Autocommands are built with following properties.
     **s**
     : second
 
-        *Example:*
+    *Example:*
 
     \:cleardata
     : to clear all known website data types without any timespan restriction.
@@ -1000,30 +1000,30 @@ Autocommands are built with following properties.
 
 **:sh\[ellcmd\] cmd**
 : Runs the given shell *cmd* syncron and print the output into inputbox.
-    The following patterns in *cmd* are expanded: &#39;\~username&#39;, &#39;\~/&#39;, &#39;$VAR&#39;
+    The following patterns in *cmd* are expanded: &#39;~username&#39;, &#39;~/&#39;, &#39;$VAR&#39;
     and &#39;$\{VAR\}&#39;.
     A &#39;\\&#39; before these patterns disables the expansion.
 
-    The following environment variables are set for called shell commands.
+The following environment variables are set for called shell commands.
 
-    **VIMB\_URI**
-    : This variable is set by Vimb every time a new page is opened to the URI of the
-        page.
+**VIMB\_URI**
+: This variable is set by Vimb every time a new page is opened to the URI of the
+    page.
 
-    **VIMB\_SELECTION**
-    : This variable is set to the current selected text on the page.
+**VIMB\_SELECTION**
+: This variable is set to the current selected text on the page.
 
-    **VIMB\_TITLE**
-    : Contains the title of the current opened page.
+**VIMB\_TITLE**
+: Contains the title of the current opened page.
 
-    **VIMB\_PID**
-    : Contains the pid of the running Vimb instance.
+**VIMB\_PID**
+: Contains the pid of the running Vimb instance.
 
-    **VIMB\_WIN\_ID**
-    : Holds the X-Window id of the Vimb window.
+**VIMB\_WIN\_ID**
+: Holds the X-Window id of the Vimb window.
 
-    **VIMB\_XID**
-    : Holds the X-Window id of the Vimb window.
+**VIMB\_XID**
+: Holds the X-Window id of the Vimb window.
 
 **:sh\[ellcmd\]! cmd**
 : Like :sh\[ellcmd\] but asynchronous.
@@ -1049,8 +1049,8 @@ Autocommands are built with following properties.
 **:s\[ave\] \[path\]**
 : Download current opened page into configured download directory.
     If *path* is given, download under this file name or path.
-    *path* is expanded and can therefore contain &#39;\~/&#39;, &#39;$\{ENV\}&#39;
-    and &#39;\~user&#39; pattern.
+    *path* is expanded and can therefore contain &#39;~/&#39;, &#39;$\{ENV\}&#39;
+    and &#39;~user&#39; pattern.
 
 **:so\[urce\] \[file\]**
 : Read ex commands from *file*.
@@ -1269,7 +1269,7 @@ See **Settings** under **COMMAND MODE** for syntax.
     $HOME/Downloads. It must be absolute path. You can take advantage of the
     \:shellex command to expand relative path or environment variables:
 
-    \:shellex sh -c &quot;echo -n :set download-path=; realpath \~/downloads/&quot;
+    \:shellex sh -c &quot;echo -n :set download-path=; realpath ~/downloads/&quot;
 
 **download-use-external (bool)**
 : Indicates if the external download tool set as &#39;download-command&#39; should be
