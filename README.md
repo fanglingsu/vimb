@@ -65,9 +65,9 @@ single window with a shared command input at the bottom.
 - `g0` - Go to first tab
 - `g$` - Go to last tab
 
-**Note:** GTK4 has removed XEmbed support (GtkPlug/GtkSocket). The `-e, --embed` 
-flag is no longer functional. Native tabs replace the need for external tools 
-like `tabbed`.
+**Note:** GTK4 has removed XEmbed support (GtkPlug/GtkSocket), so vimb can no
+longer be embedded into an external window. Native tabs replace the need for
+external tools like `tabbed`.
 
 ## Install
 

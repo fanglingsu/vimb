@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Removed
+* Removed the `-e, --embed` commandline option and the `FEATURE_NO_XEMBED`
+  define: GTK4 has no XEmbed support (GtkPlug/GtkSocket), the option only
+  parsed a window id that was never used
+
 ## [4.1.0]
 
 ### Added

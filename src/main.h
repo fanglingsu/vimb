@@ -23,10 +23,6 @@
 #include <fcntl.h>
 #include <regex.h>
 #include "config.h"
-/* GTK4 removed XEmbed support (GtkPlug/GtkSocket) */
-/* #ifndef FEATURE_NO_XEMBED */
-/* #include <gtk/gtkx.h> */
-/* #endif */
 #include <stdio.h>
 #include <webkit/webkit.h>
 #include "shortcut.h"
@@ -290,10 +286,6 @@ struct Client {
 struct Vimb {
     char        *argv0;
     Client      *clients;
-/* GTK4 removed XEmbed support */
-/* #ifndef FEATURE_NO_XEMBED */
-/*     Window      embed; */
-/* #endif */
     GHashTable  *modes;             /* all available browser main modes */
     char        *configfile;        /* config file given as option on startup */
     char        *files[FILES_LAST];

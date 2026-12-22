@@ -21,11 +21,6 @@
 #include <gtk/gtk.h>
 #include <glib-unix.h>
 #include <regex.h>
-/* GTK4 removed XEmbed support (GtkPlug/GtkSocket and X11-specific headers) */
-/* #ifndef FEATURE_NO_XEMBED */
-/* #include <gdk/gdkx.h> */
-/* #include <gtk/gtkx.h> */
-/* #endif */
 #include <libsoup/soup.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -917,12 +912,6 @@ static GtkWidget *create_window(Client *c)
 {
     GtkWidget *window;
 
-/* GTK4 removed XEmbed support (GtkPlug/GtkSocket) */
-/* #ifndef FEATURE_NO_XEMBED */
-/*     if (vb.embed) { */
-/*         window = gtk_plug_new(vb.embed); */
-/*     } else { */
-/* #endif */
     /* GTK4: gtk_window_new() no longer takes a type parameter */
     window = gtk_window_new();
     gtk_window_set_title(GTK_WINDOW(window), PROJECT_UCFIRST);
@@ -930,9 +919,6 @@ static GtkWidget *create_window(Client *c)
     if (!vb.no_maximize) {
         gtk_window_maximize(GTK_WINDOW(window));
     }
-/* #ifndef FEATURE_NO_XEMBED */
-/*     } */
-/* #endif */
 
 #ifdef GUI_WINDOW_BACKGROUND_COLOR
     {
@@ -1237,10 +1223,6 @@ static void spawn_new_instance(const char *uri)
     char **cmd = g_malloc_n(
         3                       /* basename + uri + ending NULL */
         + (vb.configfile ? 2 : 0)
-/* GTK4: XEmbed not supported */
-/* #ifndef FEATURE_NO_XEMBED */
-/*         + (vb.embed ? 2 : 0) */
-/* #endif */
         + (vb.incognito ? 1 : 0)
         + (vb.profile ? 2 : 0)
         + (vb.no_maximize ? 1 : 0)
@@ -1254,15 +1236,6 @@ static void spawn_new_instance(const char *uri)
         cmd[i++] = "-c";
         cmd[i++] = vb.configfile;
     }
-/* GTK4: XEmbed not supported */
-/* #ifndef FEATURE_NO_XEMBED */
-/*     if (vb.embed) { */
-/*         char xid[64]; */
-/*         cmd[i++] = "-e"; */
-/*         snprintf(xid, LENGTH(xid), "%d", (int)vb.embed); */
-/*         cmd[i++] = xid; */
-/*     } */
-/* #endif */
     if (vb.incognito) {
         cmd[i++] = "-i";
     }
@@ -3392,17 +3365,11 @@ int main(int argc, char* argv[])
     Client *c;
     GError *err = NULL;
     char *pidstr;
-#ifndef FEATURE_NO_XEMBED
-    char *winid = NULL;
-#endif
     gboolean ver = FALSE, buginfo = FALSE;
 
     GOptionEntry opts[] = {
         {"cmd", 'C', 0, G_OPTION_ARG_CALLBACK, (GOptionArgFunc*)autocmdOptionArgFunc, "Ex command run before first page is loaded", NULL},
         {"config", 'c', 0, G_OPTION_ARG_FILENAME, &vb.configfile, "Custom configuration file", NULL},
-#ifndef FEATURE_NO_XEMBED
-        {"embed", 'e', 0, G_OPTION_ARG_STRING, &winid, "Reparents to window specified by xid", NULL},
-#endif
         {"incognito", 'i', 0, G_OPTION_ARG_NONE, &vb.incognito, "Run with user data read-only", NULL},
         {"profile", 'p', 0, G_OPTION_ARG_CALLBACK, (GOptionArgFunc*)profileOptionArgFunc, "Profile name", NULL},
         {"version", 'v', 0, G_OPTION_ARG_NONE, &ver, "Print version", NULL},
@@ -3480,13 +3447,6 @@ int main(int argc, char* argv[])
     g_free(pidstr);
 
     vimb_setup();
-
-/* GTK4: XEmbed not supported */
-/* #ifndef FEATURE_NO_XEMBED */
-/*     if (winid) { */
-/*         vb.embed = strtol(winid, NULL, 0); */
-/*     } */
-/* #endif */
 
     c = client_new(NULL);
     client_show(NULL, c);

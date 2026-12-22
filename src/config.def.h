@@ -26,8 +26,6 @@
 #define FEATURE_TITLE_IN_COMPLETION
 /* enable the read it later queue */
 #define FEATURE_QUEUE
-/* disable X window embedding */
-/* #define FEATURE_NO_XEMBED */
 /* don't write the home-page uri in the history file */
 /* #define FEATURE_HISTORY_WITHOUT_HOME_PAGE */
 
