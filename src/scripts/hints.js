@@ -14,6 +14,8 @@ var hints = Object.freeze((function(){
     var hints      = [],   /* holds all hint data (hinted element, label, number) of this frame and its subframes */
         docs       = [],   /* hold the affected document with its label container */
         children   = [],   /* holds the subframes that were asked to create hints */
+        staleDocs  = [],   /* label containers awaiting removal by a refresh */
+        staleHints = [],   /* hinted elements awaiting unmarking by a refresh */
         validHints = [],   /* holds the valid hinted elements matching the filter condition */
         activeHint,        /* holds the active hint object */
         filterText = "",   /* holds the typed text filter */
@@ -28,6 +30,7 @@ var hints = Object.freeze((function(){
         creating = false,  /* true while waiting for the subframes to create their hints */
         wait,              /* holds the pending creation of the subframe hints */
         timer = 0,         /* waits for the subframes to create their hints */
+        refreshTimer = 0,  /* debounces the rebuilds after scroll or resize */
         epoch = 0,         /* is increased to ignore the answers of an outdated creation */
         deferFollow = false,
         deferFire = false,
@@ -154,7 +157,7 @@ var hints = Object.freeze((function(){
     /* Finds out the ids of the frames of the given windows. The frames are asked
      * to bind to a token, which is the only thing a page can see. The ones
      * without this script never answer, they get null after a short while. */
-    function bindFrames(wins, cb) {
+    function bindFrames(wins, cb, timeout) {
         var ids = [], tokens = [], left = wins.length, timer, done = false;
 
         function finish() {
@@ -198,7 +201,7 @@ var hints = Object.freeze((function(){
             } catch (ex) {
             }
         });
-        timer = setTimeout(finish, 250);
+        timer = setTimeout(finish, timeout === undefined ? 250 : timeout);
     }
 
     /* a frame has bound to the token */
@@ -239,7 +242,8 @@ var hints = Object.freeze((function(){
 
     function onresize() {
         if (isTop) {
-            refresh();
+            clearTimeout(refreshTimer);
+            refreshTimer = setTimeout(refresh, 100);
         } else {
             tell(parentId(), {op: "inval"});
         }
@@ -255,8 +259,59 @@ var hints = Object.freeze((function(){
 
     /* recreate the hints, that are out of date after a scroll or resize */
     function refresh() {
-        clear(false);
-        build(false);
+        var ep = epoch,
+            res, sync = true, i;
+
+        flush();
+        for (i = 0; i < docs.length; i++) {
+            staleDocs.push(docs[i]);
+        }
+        for (i = 0; i < hints.length; i++) {
+            staleHints.push(hints[i]);
+        }
+        hints      = [];
+        docs       = [];
+        validHints = [];
+        activeHint = undefined;
+        filterText = "";
+        filterKeys = "";
+        wait       = undefined;
+        clearTimeout(timer);
+        creating   = true;
+        create({left: 0, right: 0, top: 0, bottom: 0}, config.maxHints, function() {
+            var i, h;
+
+            /* create() bumps epoch once, a clear or restart bumps it again */
+            if (ep + 1 !== epoch) {
+                return;
+            }
+            creating = false;
+            for (i = 0; i < staleDocs.length; i++) {
+                if (staleDocs[i].div.parentNode) {
+                    staleDocs[i].div.parentNode.removeChild(staleDocs[i].div);
+                }
+            }
+            for (i = 0; i < staleHints.length; i++) {
+                h = staleHints[i];
+                if (h.e) {
+                    h.e.removeAttribute(attr);
+                }
+            }
+            staleDocs = [];
+            staleHints = [];
+            res = show(deferFollow);
+            deferFollow = false;
+            if (deferFire && activeHint) {
+                deferFire = false;
+                res = fire();
+            }
+            deferFire = false;
+            flush();
+            if (!sync && res) {
+                notify(res);
+            }
+        }, Date.now() + 5000);
+        sync = false;
     }
 
     /* creates the hints and shows them, the result is only returned if it is
@@ -278,7 +333,7 @@ var hints = Object.freeze((function(){
             if (!sync && res) {
                 notify(res);
             }
-        });
+        }, Date.now() + 5000);
         sync = false;
 
         return res;
@@ -300,6 +355,11 @@ var hints = Object.freeze((function(){
             deferFollow = false;
             deferFire   = false;
         }
+        for (i = 0; i < staleDocs.length; i++) {
+            docs.push(staleDocs[i]);
+        }
+        staleDocs  = [];
+        staleHints = [];
         for (i = 0; i < docs.length; i++) {
             doc = docs[i];
             /* find all hinted elements vimbhint 'hint' */
@@ -314,6 +374,8 @@ var hints = Object.freeze((function(){
         epoch++;
         wait = undefined;
         clearTimeout(timer);
+        clearTimeout(refreshTimer);
+        refreshTimer = 0;
         creating   = false;
         docs       = [];
         hints      = [];
@@ -480,13 +542,37 @@ var hints = Object.freeze((function(){
 
     /* Creates the hints of this frame and asks the visible subframes to do the
      * same. The callback is called, if the hints of all of them are known. */
-    function create(offsets, budget, done) {
-        var frames = collect(window, offsets, budget), ep;
+    function create(offsets, budget, done, deadline) {
+        var frames = collect(window, offsets, budget), ep,
+            remaining = deadline - Date.now(),
+            bindTimeout = 250,
+            waitTimeout = 5000,
+            keep = remaining > 0 && hints.length < budget,
+            i, j, c;
+
+        /* clear children, that are no longer candidates of this creation */
+        for (i = 0; i < children.length; i++) {
+            c = children[i];
+            for (j = 0; keep && j < frames.length; j++) {
+                if (frames[j].win === c.win) {
+                    break;
+                }
+            }
+            if (!keep || j === frames.length) {
+                tell(c.id, {op: "clear", rm: 0});
+            }
+        }
 
         epoch++;
-        if (!frames.length || hints.length >= budget) {
+        if (remaining <= 0 || !frames.length || hints.length >= budget) {
+            children = [];
             done();
             return;
+        }
+
+        if (!isTop) {
+            bindTimeout = Math.max(0, Math.min(250, remaining - 600));
+            waitTimeout = Math.max(0, remaining - 300);
         }
 
         ep = epoch;
@@ -503,7 +589,7 @@ var hints = Object.freeze((function(){
             for (i = 0; i < frames.length; i++) {
                 /* frames without the script are not hinted */
                 if (ids[i] !== null) {
-                    children.push({id: ids[i], offsets: frames[i].offsets, ops: [], data: null});
+                    children.push({id: ids[i], win: frames[i].win, offsets: frames[i].offsets, ops: [], data: null});
                 }
             }
             if (!children.length) {
@@ -512,11 +598,11 @@ var hints = Object.freeze((function(){
             }
             wait = {epoch: ep, left: children.length, max: budget - hints.length, done: done};
             children.forEach(function(c) {
-                tell(c.id, {op: "create", gen: ep, offsets: c.offsets, mode: config.mode, max: wait.max});
+                tell(c.id, {op: "create", gen: ep, offsets: c.offsets, mode: config.mode, max: wait.max, deadline: deadline});
             });
             /* A frame that does not answer is given up after a while. */
-            timer = setTimeout(finishCreate, 5000);
-        });
+            timer = setTimeout(finishCreate, waitTimeout);
+        }, bindTimeout);
     }
 
     /* A subframe has told about its hints. */
@@ -573,10 +659,14 @@ var hints = Object.freeze((function(){
 
     /* the parent frame asks to create the hints */
     function oncreate(msg, parent) {
-        var offsets = msg.offsets || {};
+        var offsets = msg.offsets || {},
+            deadline = +msg.deadline || 0;
 
         if (typeof msg.mode !== "string" || msg.mode.length !== 1) {
             return;
+        }
+        if (deadline > Date.now() + 5000) {
+            deadline = Date.now() + 5000;
         }
         /* start from scratch in case the parent did not clear us before */
         clear(false);
@@ -591,7 +681,7 @@ var hints = Object.freeze((function(){
             bottom: +offsets.bottom || 0
         }, config.maxHints, function() {
             tell(parent, {op: "created", gen: msg.gen, hints: describe()});
-        });
+        }, deadline);
     }
 
     /* the parent frame asks to do something with the hints */
