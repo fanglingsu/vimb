@@ -25,6 +25,7 @@
 #include "completion.h"
 #include "config.h"
 #include "ext-proxy.h"
+#include "hints.h"
 #include "main.h"
 #include "setting.h"
 #include "scripts/scripts.h"
@@ -899,8 +900,18 @@ static int user_scripts(Client *c, const char *name, DataType type, void *value,
     webkit_user_content_manager_add_script(ucm, script);
     webkit_user_script_unref(script);
 
+    /* The hints are created in all frames, to also hint within frames out of
+     * the same origin. The script runs in an own script world, so the page can
+     * not tamper with it. */
+    script = webkit_user_script_new_for_world(
+            JS_HINTS,
+            WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, HINTS_SCRIPT_WORLD, NULL, NULL);
+    webkit_user_content_manager_add_script(ucm, script);
+    webkit_user_script_unref(script);
+
     script = webkit_user_script_new(
-            JS_HINTS " " JS_SCROLL " " JS_SCROLL_OBSERVER,
+            JS_SCROLL " " JS_SCROLL_OBSERVER,
             WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
             WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, NULL, NULL);
     webkit_user_content_manager_add_script(ucm, script);
@@ -919,6 +930,18 @@ static int user_style(Client *c, const char *name, DataType type, void *value, v
 
     ucm = webkit_web_view_get_user_content_manager(c->webview);
 
+    /* The sheets are rebuilt in every call, so none is added twice. */
+    webkit_user_content_manager_remove_all_style_sheets(ucm);
+
+    /* Inject the global styles first, so the style sheet of the user, that has
+     * the same level, comes later and is able to restyle them. They must not
+     * be injected with author level, WebKitGTK does not apply such sheets. */
+    style = webkit_user_style_sheet_new(CSS_HINTS,
+            WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_STYLE_LEVEL_USER, NULL, NULL);
+    webkit_user_content_manager_add_style_sheet(ucm, style);
+    webkit_user_style_sheet_unref(style);
+
     if (enabled) {
         if (g_file_get_contents(vb.files[FILES_USER_STYLE], &source, NULL, NULL)) {
             style = webkit_user_style_sheet_new(
@@ -932,17 +955,7 @@ static int user_style(Client *c, const char *name, DataType type, void *value, v
         } else {
             g_message("Could not read style file: %s", vb.files[FILES_USER_STYLE]);
         }
-    } else {
-        webkit_user_content_manager_remove_all_style_sheets(ucm);
     }
-
-    /* Inject the global styles with author level to allow restyling by user
-     * style sheets. */
-    style = webkit_user_style_sheet_new(CSS_HINTS,
-            WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-            WEBKIT_USER_STYLE_LEVEL_AUTHOR, NULL, NULL);
-    webkit_user_content_manager_add_style_sheet(ucm, style);
-    webkit_user_style_sheet_unref(style);
 
     return CMD_SUCCESS;
 }

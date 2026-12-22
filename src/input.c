@@ -28,13 +28,11 @@
 #include "main.h"
 #include "normal.h"
 #include "util.h"
-#include "scripts/scripts.h"
 #include "ext-proxy.h"
+#include "hints.h"
 
-typedef struct {
-    char   *element_id;
-    unsigned long element_map_key;
-} ElementEditorData;
+/* Identifies an editing of a text field to match the answers of the page. */
+static guint editor_token = 0;
 
 static void input_editor_formfiller(const char *text, Client *c, gpointer data);
 
@@ -109,99 +107,61 @@ VbResult input_keypress(Client *c, int key)
     return RESULT_ERROR;
 }
 
+/**
+ * Starts editing the focused text field in the external editor. The script of
+ * the page that owns the field reports its text, that input_editor_start()
+ * gets to hand over to the editor.
+ */
 VbResult input_open_editor(Client *c)
 {
-    static unsigned long element_map_key = 0;
-    char *element_id = NULL;
-    char *text = NULL, *id = NULL;
-    gboolean success;
-    GVariant *jsreturn;
-    GVariant *idreturn;
-    ElementEditorData *data = NULL;
-    VbResult result = RESULT_ERROR;
+    char *js;
 
     g_assert(c);
 
-    /* get the selected input element */
-    jsreturn = ext_proxy_eval_script_sync(c, "vimb_input_mode_element.value");
-    if (!jsreturn) {
-        return RESULT_ERROR;
-    }
-    g_variant_get(jsreturn, "(bs)", &success, &text);
-    g_variant_unref(jsreturn);
+    js = g_strdup_printf("hints.edit(\"open\",%u,null);", ++editor_token);
+    hints_run(c, js);
+    g_free(js);
 
-    if (!success || !text) {
-        g_free(text);
-        return RESULT_ERROR;
+    return RESULT_COMPLETE;
+}
+
+/**
+ * Runs the external editor on the text, that the script reported for an
+ * editor opened by input_open_editor(). The message looks like "TOKEN:TEXT".
+ */
+void input_editor_start(Client *c, const char *message)
+{
+    char *end, *js, *text;
+    guint64 token = g_ascii_strtoull(message, &end, 10);
+
+    if (*end != ':') {
+        return;
     }
 
-    idreturn = ext_proxy_eval_script_sync(c, "vimb_input_mode_element.id");
-    if (!idreturn) {
-        g_free(text);
-        return RESULT_ERROR;
-    }
-    g_variant_get(idreturn, "(bs)", &success, &id);
-    g_variant_unref(idreturn);
-
-    /* Special case: the input element does not have an id assigned to it */
-    if (!success || !*id) {
-        char *js_command = g_strdup_printf(JS_SET_EDITOR_MAP_ELEMENT, ++element_map_key);
-        ext_proxy_eval_script(c, js_command, NULL);
-        g_free(js_command);
+    text = g_strdup(end + 1);
+    if (command_spawn_editor(c, &((Arg){0, text}), input_editor_formfiller, GUINT_TO_POINTER((guint)token))) {
+        /* disable the field while the editor runs */
+        js = g_strdup_printf("hints.edit(\"lock\",%u,null);", (guint)token);
     } else {
-        element_id = g_strdup(id);
+        js = g_strdup_printf("hints.edit(\"close\",%u,null);", (guint)token);
     }
-
-    data                    = g_slice_new0(ElementEditorData);
-    data->element_id        = element_id;
-    data->element_map_key   = element_map_key;
-
-    if (command_spawn_editor(c, &((Arg){0, text}), input_editor_formfiller, data)) {
-        /* disable the active element */
-        ext_proxy_lock_input(c, element_id);
-        result = RESULT_COMPLETE;
-    } else {
-        g_free(element_id);
-        g_slice_free(ElementEditorData, data);
-    }
-
+    hints_run(c, js);
+    g_free(js);
     g_free(text);
-    g_free(id);
-    return result;
 }
 
 static void input_editor_formfiller(const char *text, Client *c, gpointer data)
 {
-    char *escaped;
-    char *jscode;
-    char *jscode_enable;
-    ElementEditorData *eed = (ElementEditorData *)data;
+    char *escaped, *js;
 
+    /* put the text back into the field and enable it */
     if (text) {
         escaped = util_strescape(text, NULL);
-
-        /* put the text back into the element */
-        if (eed->element_id && strlen(eed->element_id) > 0) {
-            jscode = g_strdup_printf("document.getElementById(\"%s\").value=\"%s\"", eed->element_id, escaped);
-        } else {
-            jscode = g_strdup_printf("vimb_editor_map.get(\"%lu\").value=\"%s\"", eed->element_map_key, escaped);
-        }
-
-        ext_proxy_eval_script(c, jscode, NULL);
-
-        g_free(jscode);
+        js = g_strdup_printf("hints.edit(\"close\",%u,\"%s\");", GPOINTER_TO_UINT(data), escaped);
         g_free(escaped);
-    }
-
-    if (eed->element_id && strlen(eed->element_id) > 0) {
-        ext_proxy_unlock_input(c, eed->element_id);
     } else {
-        jscode_enable = g_strdup_printf(JS_FOCUS_EDITOR_MAP_ELEMENT,
-                eed->element_map_key, eed->element_map_key);
-        ext_proxy_eval_script(c, jscode_enable, NULL);
-        g_free(jscode_enable);
+        js = g_strdup_printf("hints.edit(\"close\",%u,null);", GPOINTER_TO_UINT(data));
     }
-
-    g_free(eed->element_id);
-    g_slice_free(ElementEditorData, eed);
+    hints_run(c, js);
+    g_free(js);
 }

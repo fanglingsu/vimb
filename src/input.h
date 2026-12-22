@@ -27,5 +27,6 @@ void input_enter(Client *c);
 void input_leave(Client *c);
 VbResult input_keypress(Client *c, int key);
 VbResult input_open_editor(Client *c);
+void input_editor_start(Client *c, const char *message);
 
 #endif /* end of include guard: _INPUT_H */

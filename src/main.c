@@ -136,6 +136,8 @@ static void on_script_message_focus(WebKitUserContentManager *manager,
         JSCValue *value, gpointer data);
 static void on_script_message_scroll(WebKitUserContentManager *manager,
         JSCValue *value, gpointer data);
+static void on_script_message_hints(WebKitUserContentManager *manager,
+        JSCValue *value, gpointer data);
 static gboolean profileOptionArgFunc(const gchar *option_name,
         const gchar *value, gpointer data, GError **error);
 static gboolean autocmdOptionArgFunc(const gchar *option_name,
@@ -3083,8 +3085,10 @@ static WebKitWebView *webview_new(Client *c, WebKitWebView *webview)
     /* WebKitGTK 6.0: Third parameter specifies world name (NULL for default world) */
     webkit_user_content_manager_register_script_message_handler(ucm, "focus", NULL);
     webkit_user_content_manager_register_script_message_handler(ucm, "scroll", NULL);
+    webkit_user_content_manager_register_script_message_handler(ucm, "hints", HINTS_SCRIPT_WORLD);
     g_signal_connect(ucm, "script-message-received::focus", G_CALLBACK(on_script_message_focus), NULL);
     g_signal_connect(ucm, "script-message-received::scroll", G_CALLBACK(on_script_message_scroll), NULL);
+    g_signal_connect(ucm, "script-message-received::hints", G_CALLBACK(on_script_message_hints), NULL);
     /* The webview holds its own reference to the content manager. */
     g_object_unref(ucm);
 
@@ -3351,6 +3355,37 @@ static void on_script_message_scroll(WebKitUserContentManager *manager,
     g_clear_object(&max_val);
     g_clear_object(&percent_val);
     g_clear_object(&top_val);
+}
+
+/**
+ * The hints script reports the result of a hint function, that was not known
+ * when the function returned, because it had to wait for other frames. It also
+ * reports the text of the field to edit in the external editor.
+ */
+static void on_script_message_hints(WebKitUserContentManager *manager,
+        JSCValue *value, gpointer data)
+{
+    Client *c;
+    char *result;
+
+    if (!jsc_value_is_string(value)) {
+        return;
+    }
+
+    for (c = vb.clients; c; c = c->next) {
+        if (webkit_web_view_get_user_content_manager(c->webview) == manager) {
+            break;
+        }
+    }
+
+    result = jsc_value_to_string(value);
+    if (c && g_str_has_prefix(result, "EDIT:")) {
+        input_editor_start(c, result + 5);
+    } else if (c && (c->mode->flags & FLAG_HINTING)) {
+        /* The hinting might be left in the meantime. */
+        hints_handle_result(c, result);
+    }
+    g_free(result);
 }
 
 static gboolean profileOptionArgFunc(const gchar *option_name,

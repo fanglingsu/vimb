@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Add `:set var&` to reset a setting to the value it had after the config file
   and `--cmd` were processed, so an `:autocmd` can restore values changed for
   specific pages (#124)
+* Hinting now also works within frames out of other origins than the page. The
+  hints script runs in all frames and the frames talk to each other through
+  the web process extension, not by messages the page can see, so the same
+  origin policy stays in place (#125)
+* The external editor (`;e` hints and `CTRL-T` in input mode) also works for
+  text fields within frames out of other origins than the page (#125)
 
 ### Changed
 * The `--cmd` option commands are now run for every tab, not only the first one
@@ -20,6 +26,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 * Removed the `-e, --embed` commandline option and the `FEATURE_NO_XEMBED`
   define: GTK4 has no XEmbed support (GtkPlug/GtkSocket), the option only
   parsed a window id that was never used
+
+### Fixed
+* The hint labels and the hinted elements are styled. The hint style sheet was
+  injected with author level, which WebKitGTK does not apply (#125)
 
 ## [4.1.0]
 

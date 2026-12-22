@@ -198,34 +198,6 @@ void ext_proxy_set_header(Client *c, const char *headers)
 }
 
 /**
- * Lock input element using WebKitUserMessage.
- * WebKitGTK 6.0: Replaces D-Bus LockInput method.
- */
-void ext_proxy_lock_input(Client *c, const char *element_id)
-{
-    WebKitUserMessage *message;
-
-    g_warning("Main process: Sending LockInput message for element: %s", element_id);
-
-    message = webkit_user_message_new("LockInput", g_variant_new("(s)", element_id));
-    webkit_web_view_send_message_to_page(c->webview, message, NULL, NULL, NULL);
-}
-
-/**
- * Unlock input element using WebKitUserMessage.
- * WebKitGTK 6.0: Replaces D-Bus UnlockInput method.
- */
-void ext_proxy_unlock_input(Client *c, const char *element_id)
-{
-    WebKitUserMessage *message;
-
-    g_warning("Main process: Sending UnlockInput message for element: %s", element_id);
-
-    message = webkit_user_message_new("UnlockInput", g_variant_new("(s)", element_id));
-    webkit_web_view_send_message_to_page(c->webview, message, NULL, NULL, NULL);
-}
-
-/**
  * Returns the current selection if there is one as newly allocates string.
  *
  * Result must be freed by caller with g_free.
