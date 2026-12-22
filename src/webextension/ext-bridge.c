@@ -129,14 +129,17 @@ static void bridge_evict_frame(void)
     if (g_queue_get_length(&bridge.order) <= MAX_FRAMES) {
         return;
     }
+    /* pass 1: evict the first dead non-main frame; main frames are excluded from both passes */
     for (link = bridge.order.head; link; link = link->next) {
         candidate = link->data;
-        if (!bridge_frame_live(candidate)) {
+        if (candidate->frame && !webkit_frame_is_main_frame(candidate->frame)
+                && !bridge_frame_live(candidate)) {
             victim = candidate;
             break;
         }
     }
     if (!victim) {
+        /* pass 2: no dead non-main frame - evict the oldest live non-main frame */
         for (link = bridge.order.head; link; link = link->next) {
             candidate = link->data;
             if (candidate->frame && !webkit_frame_is_main_frame(candidate->frame)) {
