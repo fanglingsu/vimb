@@ -280,7 +280,7 @@ VbResult normal_keypress(Client *c, int key)
             break;
 
         case PHASE_REG:
-            if (strchr(REG_CHARS, key)) {
+            if (strchr(REG_CHARS, key) || (key >= 'A' && key <= 'Z')) {
                 info.reg   = key;
                 info.phase = PHASE_START;
             } else {
