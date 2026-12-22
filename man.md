@@ -45,7 +45,8 @@ If *URI* is &#39;-&#39;, Vimb reads the HTML to display from stdin.
 Mandatory arguments to long options are mandatory for short options too.
 
 **-C, \-\-cmd CMD**
-: Run *CMD* as ex command line right before the first page is loaded.
+: Run *CMD* as ex command line in every tab, right after the config file was
+    read and before the first page is loaded.
     If the flag is used more than one time, the commands are called in order they
     are given.
     You could also pass several ex commands in one *CMD*,
@@ -774,6 +775,12 @@ and a single parameter is user defined.
 
 **:se\[t\] var!**
 : Toggle the value of boolean variable *var* and display the new set value.
+
+**:se\[t\] var&**
+: Reset the option *var* to the value it had after the config file and the
+    **\-\-cmd** commands were processed, and display the new set value.
+    This allows an autocmd to restore values without knowing where they were
+    initially set: &quot;:autocmd LoadCommitted \* set scripts&&quot;.
 
 ### Queue
 {:#Queue}
