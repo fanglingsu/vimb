@@ -44,9 +44,7 @@ for arg in "$@"; do
             dry_run=1
             ;;
         -*)
-            if [[ -z "$version" ]]; then
-                usage
-            fi
+            usage
             ;;
         *)
             [[ -n "$version" ]] && usage
