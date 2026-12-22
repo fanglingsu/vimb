@@ -19,7 +19,8 @@ TEST_PROGS = test-util \
 			 test-util-expansion \
 			 test-ext-util \
 			 test-bookmark \
-			 test-ex
+			 test-ex \
+			 test-normal
 
 all: $(TEST_PROGS)
 	$(Q)LD_LIBRARY_PATH="$(LD_LIBRARY_PATH):." gtester --verbose $(TEST_PROGS)
