@@ -249,6 +249,21 @@ var hints = Object.freeze((function(){
         }
     }
 
+    /* the bridge announced that a child frame got a new document */
+    function ongone(id) {
+        var i;
+
+        if (!active) {
+            return;
+        }
+        for (i = 0; i < children.length; i++) {
+            if (String(children[i].id) === id) {
+                onresize();
+                return;
+            }
+        }
+    }
+
     function listen() {
         if (!listening) {
             window.addEventListener("resize", onresize, true);
@@ -686,7 +701,17 @@ var hints = Object.freeze((function(){
     /* the parent frame asks to do something with the hints */
     function onops(list) {
         var i, o;
-        if (!active || !Array.isArray(list)) {
+        if (!Array.isArray(list)) {
+            return;
+        }
+        for (i = 0; i < list.length; i++) {
+            o = list[i];
+            if (Array.isArray(o) && o[0] === "F" && (!active || !hints[o[1]])) {
+                tell(parentId(), {op: "inval"});
+                break;
+            }
+        }
+        if (!active) {
             return;
         }
         for (i = 0; i < list.length; i++) {
@@ -781,6 +806,8 @@ var hints = Object.freeze((function(){
         if (from === "") {
             if (msg.op === "bound" && typeof msg.token === "string" && typeof msg.id === "string") {
                 onbound(msg.token, msg.id);
+            } else if (msg.op === "gone" && typeof msg.id === "string") {
+                ongone(msg.id);
             }
         } else if (!isTop && from === parentId()) {
             if (msg.op === "create") {

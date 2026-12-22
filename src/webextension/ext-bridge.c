@@ -341,6 +341,9 @@ static void on_window_object_cleared(WebKitScriptWorld *world, WebKitWebPage *pa
     }
 
     if (f) {
+        guint64 parent = f->parent;
+        char *message;
+
         /* the old document is gone, so are the relations to it */
         if (f->frame != frame) {
             g_object_unref(f->frame);
@@ -350,6 +353,10 @@ static void on_window_object_cleared(WebKitScriptWorld *world, WebKitWebPage *pa
         bridge_unbind_children(id);
         g_queue_remove(&bridge.order, f);
         g_queue_push_tail(&bridge.order, f);
+        if (parent) {
+            message = g_strdup_printf("{\"op\":\"gone\",\"id\":\"%" G_GUINT64_FORMAT "\"}", id);
+            bridge_post(0, parent, message);
+        }
     } else {
         f        = g_new0(BridgeFrame, 1);
         f->id    = id;
