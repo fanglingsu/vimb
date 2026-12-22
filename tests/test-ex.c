@@ -19,6 +19,7 @@
 
 #include <gtk/gtk.h>
 #include <string.h>
+#include <src/autocmd.h>
 #include <src/main.h>
 #include <src/ex.h>
 #include <src/map.h>
@@ -41,6 +42,63 @@ void vb_echo(Client *c, MessageType type, gboolean hide, const char *error, ...)
     va_end(args);
 }
 
+/*
+ * The commands that take a bang only hand it on to the browser. These stubs
+ * of the vimb.so functions record the arguments, so the tests can check what
+ * the parser made out of the bang.
+ */
+static int quit_calls;
+static gboolean quit_force;
+static int quitall_calls;
+static gboolean quitall_force;
+static char *normal_keys;
+static gboolean normal_use_map;
+static char *augroup_name;
+static gboolean augroup_delete;
+static char *autocmd_text;
+static gboolean autocmd_delete;
+
+gboolean vb_quit(Client *c, gboolean force)
+{
+    quit_calls++;
+    quit_force = force;
+    return TRUE;
+}
+
+gboolean vb_quit_all(gboolean force)
+{
+    quitall_calls++;
+    quitall_force = force;
+    return TRUE;
+}
+
+void vb_enter(Client *c, char id)
+{
+}
+
+void map_handle_string(Client *c, const char *str, gboolean use_map)
+{
+    g_free(normal_keys);
+    normal_keys    = g_strdup(str);
+    normal_use_map = use_map;
+}
+
+gboolean autocmd_augroup(Client *c, char *name, gboolean delete)
+{
+    g_free(augroup_name);
+    augroup_name   = g_strdup(name);
+    augroup_delete = delete;
+    return TRUE;
+}
+
+gboolean autocmd_add(Client *c, char *name, gboolean delete)
+{
+    g_free(autocmd_text);
+    autocmd_text   = g_strdup(name);
+    autocmd_delete = delete;
+    return TRUE;
+}
+
 static Client *new_client(void)
 {
     Client *c = g_new0(Client, 1);
@@ -48,6 +106,11 @@ static Client *new_client(void)
     map_init(c);
     g_free(last_echo);
     last_echo = NULL;
+    quit_calls = quitall_calls = 0;
+    quit_force = quitall_force = FALSE;
+    OVERWRITE_STRING(normal_keys, NULL);
+    OVERWRITE_STRING(augroup_name, NULL);
+    OVERWRITE_STRING(autocmd_text, NULL);
 
     return c;
 }
@@ -202,6 +265,97 @@ static void test_unknown_command(void)
     free_client(c);
 }
 
+static void test_bang_quit(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(ex_run_string(c, "quit", FALSE), ==, CMD_SUCCESS);
+    g_assert_cmpint(quit_calls, ==, 1);
+    g_assert_false(quit_force);
+
+    g_assert_cmpint(ex_run_string(c, "quit!", FALSE), ==, CMD_SUCCESS);
+    g_assert_cmpint(quit_calls, ==, 2);
+    g_assert_true(quit_force);
+
+    /* the bang counts only if it sticks to the command name */
+    ex_run_string(c, "quit !", FALSE);
+    g_assert_false(quit_force);
+
+    /* abbreviated, with leading colon and a following command */
+    ex_run_string(c, ":q!", FALSE);
+    g_assert_true(quit_force);
+
+    ex_run_string(c, "quitall", FALSE);
+    g_assert_cmpint(quitall_calls, ==, 1);
+    g_assert_false(quitall_force);
+    ex_run_string(c, "quitall!", FALSE);
+    g_assert_cmpint(quitall_calls, ==, 2);
+    g_assert_true(quitall_force);
+
+    /* quit and quitall are different commands, a bang does not mix them up */
+    g_assert_cmpint(quit_calls, ==, 4);
+    free_client(c);
+}
+
+static void test_bang_normal(void)
+{
+    Client *c = new_client();
+
+    /* without bang the mappings are applied */
+    g_assert_cmpint(ex_run_string(c, "normal gg", FALSE), ==, CMD_SUCCESS | CMD_KEEPINPUT);
+    g_assert_cmpstr(normal_keys, ==, "gg");
+    g_assert_true(normal_use_map);
+
+    /* the bang is not part of the keys and turns the mappings off */
+    ex_run_string(c, "normal! gg", FALSE);
+    g_assert_cmpstr(normal_keys, ==, "gg");
+    g_assert_false(normal_use_map);
+
+    /* the keys may contain a bang themselves */
+    ex_run_string(c, "normal! !x!", FALSE);
+    g_assert_cmpstr(normal_keys, ==, "!x!");
+    g_assert_false(normal_use_map);
+    ex_run_string(c, "normal !x", FALSE);
+    g_assert_cmpstr(normal_keys, ==, "!x");
+    g_assert_true(normal_use_map);
+    free_client(c);
+}
+
+static void test_bang_autocmd(void)
+{
+    Client *c = new_client();
+
+    g_assert_cmpint(ex_run_string(c, "augroup grp", FALSE), ==, CMD_SUCCESS);
+    g_assert_cmpstr(augroup_name, ==, "grp");
+    g_assert_false(augroup_delete);
+
+    ex_run_string(c, "augroup! grp", FALSE);
+    g_assert_cmpstr(augroup_name, ==, "grp");
+    g_assert_true(augroup_delete);
+
+    ex_run_string(c, "autocmd grp LoadFinished * set x=y", FALSE);
+    g_assert_cmpstr(autocmd_text, ==, "grp LoadFinished * set x=y");
+    g_assert_false(autocmd_delete);
+
+    ex_run_string(c, "autocmd! grp LoadFinished *", FALSE);
+    g_assert_cmpstr(autocmd_text, ==, "grp LoadFinished *");
+    g_assert_true(autocmd_delete);
+    free_client(c);
+}
+
+static void test_bang_not_allowed(void)
+{
+    Client *c = new_client();
+
+    /* commands without the bang flag do not take it: the name ends at the
+     * bang and the bang becomes the first char of the arguments */
+    g_assert_cmpint(ex_run_string(c, "nmap! a b", FALSE), ==, CMD_SUCCESS);
+    g_assert_cmpuint(g_slist_length(c->map.list), ==, 1);
+    g_assert_cmpstr(nth_map(c, 0)->in, ==, "!");
+    g_assert_cmpstr(nth_map(c, 0)->mapped, ==, "a b");
+    free_client(c);
+}
+
 static void test_empty_input(void)
 {
     Client *c = new_client();
@@ -224,6 +378,10 @@ int main(int argc, char *argv[])
     g_test_add_func("/test-ex/missing-arguments", test_missing_arguments);
     g_test_add_func("/test-ex/unknown-command", test_unknown_command);
     g_test_add_func("/test-ex/empty-input", test_empty_input);
+    g_test_add_func("/test-ex/bang/quit", test_bang_quit);
+    g_test_add_func("/test-ex/bang/normal", test_bang_normal);
+    g_test_add_func("/test-ex/bang/autocmd", test_bang_autocmd);
+    g_test_add_func("/test-ex/bang/not-allowed", test_bang_not_allowed);
 
     return g_test_run();
 }
